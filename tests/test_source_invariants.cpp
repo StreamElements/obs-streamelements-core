@@ -1247,7 +1247,6 @@ static void check_encoder_released_once_per_object()
 	}
 }
 
-
 // --- CORE-864: sentry-wer.dll must never be installed next to obs64.exe.
 //
 // sentry_backend_native.c's wer_default_path() joins "sentry-wer.dll" onto the
@@ -1257,9 +1256,8 @@ static void check_encoder_released_once_per_object()
 // own and every other plug-in's, with no module-of-interest gate and no consent.
 //
 // That is the entire CORE-860 decision, silently undone for one crash class, by
-// a one-line change to a copy rule. Both the CMake copy and the installer put
-// it in obs-plugins\64bit precisely so sentry does NOT find it, and ours stays
-// the only registered module.
+// a one-line change to a copy rule. The CMake staging directory and every
+// installed plug-in directory keep it out of the host executable's folder.
 static void check_sentry_wer_is_not_beside_the_host_executable()
 {
 	auto cmake = slurp("CMakeLists.txt");
@@ -1287,16 +1285,27 @@ static void check_sentry_wer_is_not_beside_the_host_executable()
 
 	auto nsi = slurp("CI/obs-streamelements-installer/main.nsi");
 
-	check(nsi.find("obs-plugins\\64bit\\sentry-wer.dll") !=
-			      std::string::npos ||
-		      nsi.find("64bit\\sentry-wer.dll") != std::string::npos,
-	      "CORE-864: the installer must package sentry-wer.dll from obs-plugins\\64bit");
-
-	check(nsi.find("bin\\64bit\\sentry-wer.dll") == std::string::npos,
-	      "CORE-864: the installer must NOT place sentry-wer.dll in bin\\64bit, where sentry would register it ungated");
-
-	check(nsi.find("se-crash-wer.dll") != std::string::npos,
-	      "CORE-864: the installer must package se-crash-wer.dll, the gating module");
+	auto extract = nsi.find("!macro ExtractSEModule directory");
+	auto end = nsi.find("!macroend", extract);
+	check(extract != std::string::npos && end != std::string::npos,
+	      "CORE-864: the installer must extract the module and its WER DLLs together");
+	if (extract != std::string::npos && end != std::string::npos) {
+		const auto files = nsi.substr(extract, end - extract);
+		std::regex output(R"(SetOutPath)");
+		check(count_matches(files, output) == 1 &&
+			      files.find(R"(SetOutPath "${directory}")") !=
+				      std::string::npos &&
+			      files.find(
+				      R"(File /nonfatal "${SE_INPUT_BIN}\sentry-wer.dll")") !=
+				      std::string::npos &&
+			      files.find(
+				      R"(File /nonfatal "${SE_INPUT_BIN}\se-crash-wer.dll")") !=
+				      std::string::npos,
+		      "CORE-864: both WER DLLs must share the plug-in destination, not the host executable directory");
+	}
+	check(nsi.find(R"(ExtractSEModule "$INSTDIR\bin\64bit")") ==
+		      std::string::npos,
+	      "CORE-864: sentry-wer.dll must not be installed beside obs64.exe");
 }
 
 // --- CORE-864: the WER module must gate before it forwards.
@@ -7284,18 +7293,9 @@ static void check_the_dispatch_gate_opens_before_the_first_browser_widget()
 // core/<module>/ and its data from data/obs-plugins/<module> to
 // core/<module>/data beside it. That is right for a module built *into*
 // OBS and wrong for us -- SE.Live ships as a third-party plugin, and OBS
-// 33 loads those from the legacy pair, unconditionally, in
-// frontend/plugin-manager/PluginModuleLoader_Windows.cpp:
-//
-//     kLegacyPortableBinaryPath  ../../obs-plugins/64bit/
-//     kLegacyPortableDataPath    ../../data/obs-plugins/%module%
-//
-// which is exactly what main.nsi writes into the user's OBS. So
-// CMakeLists.txt relocates the rundir output back to that pair, and the
-// zip CI builds from the rundir has to carry it. When it did not, every
-// File line in main.nsi that reads those paths found an empty directory,
-// which is a hard NSIS error: packaging aborted, no installer was
-// produced, and no release could be cut.
+// 33 loads those from its third-party roots. CMakeLists.txt keeps the
+// rundir and CI zip in the existing layout. NSIS reads that layout
+// once as an input contract and installs to the two runtime layouts.
 //
 // This is pinned here because nothing else can catch it. The windows
 // job's artifact upload is gated on `github.event_name != 'pull_request'`
@@ -7306,11 +7306,6 @@ static void check_the_dispatch_gate_opens_before_the_first_browser_widget()
 // and passed; the break appeared only once master itself overwrote the
 // bucket. A green installer check on a PR says nothing about that PR.
 //
-// It is also the thing that makes CORE-2972 -- moving to
-// ProgramData\obs-studio\plugins\<module>, which OBS 34 requires -- a
-// deliberate edit rather than a silent one. Deleting this block fails
-// here, and whoever replaces it has to say what the new destinations are
-// and change main.nsi in the same breath.
 static void check_the_windows_module_is_packaged_where_the_installer_reads_it()
 {
 	auto cmake = slurp("CMakeLists.txt");
@@ -8177,6 +8172,69 @@ static void check_dialog_browser_teardown_is_reentry_safe()
 	      "CORE-4733: browser deletion must go through the checked local handle, never m_browser");
 }
 
+static void check_selive_initializes_once_across_windows_layouts()
+{
+	const auto module = slurp("obs-streamelements-core-plugin.cpp");
+	const auto claim = module.find("if (!ClaimModuleForProcess())");
+	const auto source =
+		module.find("obs_register_source(&audio_wrapper_source)");
+	const auto post =
+		module.find("s_registeredFrontendCallback.exchange(true)");
+	const auto callback = module.find(
+		"obs_frontend_add_event_callback(handle_obs_frontend_event");
+	const auto start =
+		module.find("s_startedInitialization.exchange(true)");
+	const auto root = module.find("s_main = SEMain::Create()");
+	check(module.find("CreateMutexW(nullptr, FALSE, name.c_str())") !=
+			      std::string::npos &&
+		      module.find("std::to_wstring(GetCurrentProcessId())") !=
+			      std::string::npos &&
+		      module.find("error == ERROR_ALREADY_EXISTS") !=
+			      std::string::npos &&
+		      claim < source && source != std::string::npos,
+	      "CORE-2972: a second DLL must not register sources in this OBS process");
+	check(post < callback && callback != std::string::npos &&
+		      start < root && root != std::string::npos,
+	      "CORE-2972: register the frontend callback once and build only one root");
+
+	const auto paths = slurp("CI/selive-windows-layout.nsh");
+	const auto installer =
+		slurp("CI/obs-streamelements-installer/main.nsi");
+	const auto uninstaller =
+		slurp("CI/obs-streamelements-uninstaller/main.nsi");
+	check(paths.find(R"("$APPDATA\obs-studio\plugins")") !=
+			      std::string::npos &&
+		      paths.find(R"("$INSTDIR\plugins")") !=
+			      std::string::npos &&
+		      paths.find(R"("$g_pluginDir\bin\64bit")") !=
+			      std::string::npos &&
+		      paths.find(R"("$INSTDIR\obs-plugins\64bit")") !=
+			      std::string::npos &&
+		      installer.find(R"(ExtractSEModule "$g_pluginStage")") !=
+			      std::string::npos &&
+		      installer.find(
+			      R"(ExtractSEModule "$g_pluginStage\bin\64bit")") !=
+			      std::string::npos &&
+		      installer.find(R"(ExtractSEModule "$g_legacyBin")") !=
+			      std::string::npos &&
+		      installer.find(
+			      R"(Rename "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll" "$g_legacyModuleBackup")") !=
+			      std::string::npos &&
+		      uninstaller.find(R"(RMDir /r "$g_pluginDir")") !=
+			      std::string::npos,
+	      "CORE-2972: both layouts must be installed and removed; do not leave a second OBS 32-visible copy");
+
+	const auto updater = slurp("streamelements/updater/updater.cpp");
+	check(updater.find("QCoreApplication::applicationFilePath()") !=
+			      std::string::npos &&
+		      updater.find("obs_get_module_binary_path") ==
+			      std::string::npos &&
+		      updater.find(R"(arguments += " /PORTABLE")") !=
+			      std::string::npos &&
+		      updater.find("setNativeArguments(") != std::string::npos,
+	      "CORE-2972: pass the actual OBS target and portable mode through /D= without tokenizing a path with spaces");
+}
+
 int main()
 {
 	check_c2_video_encoder_template_match();
@@ -8260,6 +8318,7 @@ int main()
 	check_contract_default_arguments_agree_with_their_overrides();
 	check_the_dispatch_gate_opens_before_the_first_browser_widget();
 	check_the_windows_module_is_packaged_where_the_installer_reads_it();
+	check_selive_initializes_once_across_windows_layouts();
 	check_the_diagram_stylesheets_stay_identical();
 	check_no_video_output_handle_is_cached();
 	check_the_obs_version_pins_stay_consistent();

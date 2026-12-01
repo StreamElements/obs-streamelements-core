@@ -81,6 +81,39 @@ asserts all four (CORE-4673); see [Enforced invariants](invariants.md).
 The only obs-provided helpers this repository's `CMakeLists.txt` calls are
 `set_target_properties_obs` and `find_qt`; both exist at 32.2.1 and 33.0.1.
 
+## Windows install layouts
+
+The CI zip is an input to NSIS, not an installed plug-in tree. It retains
+the existing `obs-plugins/64bit` and `data/obs-plugins` staging paths.
+NSIS installs the same payload twice, keeping the module name unchanged.
+
+| Target | OBS 33+ | OBS 32.2.x |
+| --- | --- | --- |
+| Standard | `%ProgramData%\obs-studio\plugins\obs-streamelements-core\` | `bin\64bit\` inside the same plug-in directory |
+| Portable | `<OBS root>\plugins\obs-streamelements-core\` | `<OBS root>\obs-plugins\64bit\` |
+
+Both standard layouts share `data\` inside the plug-in directory.
+Portable OBS 32 uses `<OBS root>\data\obs-plugins\obs-streamelements-core\`
+instead. The standard upgrade moves the old OBS-root DLL out of discovery;
+otherwise OBS 32 can see it and the ProgramData fallback at the same time.
+OBS 33 scans the new location before the legacy locations and skips a legacy
+module with the same name once the new one has loaded. See
+[Module lifecycle](module-lifecycle.md) for the extra process guard.
+
+The updater takes `/D=` from the running `obs64.exe`, never from the
+plug-in DLL. It passes `/PORTABLE` ahead of `/D=` when OBS started with a
+portable flag or marker. For a manually selected portable ZIP without a
+marker, pass `/PORTABLE` with `/D=<OBS root>` to setup. The uninstaller removes
+both layouts without touching OBS user data. The standard package is shared
+across standard OBS installs; each portable OBS root is independent.
+macOS packaging is unchanged.
+
+A Windows channel rollback to a package without `windows_dual_plugin_layout`
+does not run automatically: that package cannot remove the two managed
+copies. To roll back across the migration, uninstall the dual-layout
+package first and install the older package. On an OBS version that no
+longer loads legacy paths, keep a rollback package with the new layout.
+
 ## Switches
 
 | variable | meaning |

@@ -1,7 +1,7 @@
 # Enforced invariants
 
 `tests/test_source_invariants.cpp` opens the production sources and asserts
-that a fixed pattern is absent — or that a required one is present. **89
+that a fixed pattern is absent — or that a required one is present. **90
 checks** run from its `main()`. They exist because this plug-in's worst bugs
 are not type errors: they are a lock held one line too long, a strong pointer
 where a weak one belonged, an `#ifdef` that silently stopped meaning anything.
@@ -58,6 +58,7 @@ clang-format joining it onto one.
 | check | rule |
 | --- | --- |
 | `check_obs_close_is_watched` | the OBS main window is watched for close, because the update thread queues one before `FINISHED_LOADING` |
+| `check_selive_initializes_once_across_windows_layouts` | two layouts share one module identity; a process claim and one-shot frontend startup prevent a second root, and the updater targets the running OBS executable |
 | `check_event_pumps_are_counted` | every event pump goes through one choke point |
 | `check_dock_deletion_is_gated` | docks are not deleted when UI teardown is unsafe |
 | `check_only_the_destructor_starts_teardown` | `Shutdown()` has exactly one caller |

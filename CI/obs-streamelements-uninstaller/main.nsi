@@ -1,6 +1,10 @@
+Unicode true
+RequestExecutionLevel admin
+
 !include "common.nsh"
 
 !include "science.nsh"
+!include "..\selive-windows-layout.nsh"
 
 # Installer file name
 OutFile "obs-streamelements-uninstaller.exe"
@@ -118,6 +122,12 @@ Function LockedListShow
     NSISLockDetector::AddWildcardPattern "$INSTDIR\obs-plugins\*.dll"
     NSISLockDetector::AddWildcardPattern "$INSTDIR\data\*.exe"
     NSISLockDetector::AddWildcardPattern "$INSTDIR\data\*.dll"
+    NSISLockDetector::AddWildcardPattern "$INSTDIR\bin\64bit\obs64.exe"
+    NSISLockDetector::AddWildcardPattern "$INSTDIR\obs-plugins\64bit\obs-streamelements*.dll"
+    NSISLockDetector::AddWildcardPattern "$g_pluginDir\*.dll"
+    NSISLockDetector::AddWildcardPattern "$g_pluginDir\*.exe"
+    NSISLockDetector::AddWildcardPattern "$g_legacyBin\*.dll"
+    NSISLockDetector::AddWildcardPattern "$g_legacyBin\sentry-crash.exe"
     NSISLockDetector::SetMode "restartmanager"
     NSISLockDetector::Dialog
     ;LockedList::AddFolder $INSTDIR\bin
@@ -140,6 +150,11 @@ Section "section_main" section_main
     SetDetailsPrint both
 
     Call QueryInstallDir
+    ${If} $INSTDIR == ""
+        Push "Could not locate the SE.Live installation to remove."
+        Call AbortByLocalError
+    ${EndIf}
+    Call ResolveSELiveLayout
 
     SetOutPath $INSTDIR
 
@@ -148,35 +163,34 @@ Section "section_main" section_main
 
     Call LockedListShow
 
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements.dll"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements.pdb"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements-core.dll"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements-core.pdb"
-
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements.qt5.dymod"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements.qt5.pdb"
-
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements.qt6.dymod"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements.qt6.pdb"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements-core.qt5.dymod"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements-core.qt5.pdb"
-
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements-core.qt6.dymod"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements-core.qt6.pdb"
-
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements-core-streamelements-restore-script-host.exe"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements-core-streamelements-restore-script-host.pdb"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements-set-machine-config.exe"
-
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements_qt5.dll"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements_qt5.pdb"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements-core_qt5.dll"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements-core_qt5.pdb"
-
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements_qt6.dll"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements_qt6.pdb"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements-core_qt6.dll"
-    Delete "$INSTDIR\obs-plugins\64bit\obs-streamelements-core_qt6.pdb"
+    IfFileExists "$g_pluginDir" 0 remove_legacy
+    ${If} $g_portable == "0"
+        ${GetParent} "$g_pluginBase" $0
+        Call CheckSELiveSharedDirectory
+        IfErrors unsafe_layout
+        StrCpy $0 "$g_pluginBase"
+        Call CheckSELiveSharedDirectory
+        IfErrors unsafe_layout
+        StrCpy $0 "$g_pluginDir"
+        Call CheckSELiveSharedDirectory
+        IfErrors unsafe_layout
+    ${EndIf}
+    ClearErrors
+    RMDir /r "$g_pluginDir"
+    IfErrors unsafe_layout
+remove_legacy:
+    !insertmacro SEDeleteWerValue "$g_pluginDir"
+    !insertmacro SEDeleteWerValue "$g_legacyBin"
+    !insertmacro SEDeleteWerValue "$INSTDIR\obs-plugins\64bit"
+    ${If} ${FileExists} "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll"
+    ${OrIf} ${FileExists} "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll.selive-old"
+        !insertmacro SEDeleteSentryPayload "$INSTDIR\obs-plugins\64bit"
+    ${EndIf}
+    !insertmacro SEDeletePayload "$INSTDIR\obs-plugins\64bit"
+    !insertmacro SEDeleteLegacyAliases "$INSTDIR\obs-plugins\64bit"
+    IfFileExists "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll" unsafe_layout
+    Delete "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll.selive-old"
+    RMDir /r "$INSTDIR\data\obs-plugins\${SE_MODULE}"
 
     # Both backends' runtimes are removed regardless of which one this build
     # ships. An upgrade that switches backends would otherwise leave the
@@ -186,19 +200,6 @@ Section "section_main" section_main
     Delete "$INSTDIR\bin\64bit\BugSplat64.dll"
     Delete "$INSTDIR\bin\64bit\BugSplatHD64.exe"
     Delete "$INSTDIR\bin\64bit\BugSplatRc64.dll"
-    Delete "$INSTDIR\obs-plugins\64bit\sentry-crash.exe"
-
-    # The WER runtime exception modules (CORE-864).
-    Delete "$INSTDIR\obs-plugins\64bit\se-crash-wer.dll"
-    Delete "$INSTDIR\obs-plugins\64bit\sentry-wer.dll"
-
-    # And the per-user allow-list entry that let WerFault load ours. The plug-in
-    # writes this on every start, keyed by the DLL's full path, and deliberately
-    # does not remove it at shutdown -- a crash during OBS's own teardown should
-    # still be caught. So this is the only place it is ever cleaned up. Harmless
-    # if left (WER only consults it for a process that registered the module),
-    # but it would otherwise name a DLL that no longer exists, forever.
-    DeleteRegValue HKCU "Software\Microsoft\Windows\Windows Error Reporting\RuntimeExceptionHelperModules" "$INSTDIR\obs-plugins\64bit\se-crash-wer.dll"
 
     Delete "$INSTDIR\obs-plugins\32bit\obs-streamelements.qt5.dymod"
     Delete "$INSTDIR\obs-plugins\32bit\obs-streamelements.qt5.pdb"
@@ -239,12 +240,22 @@ Section "section_main" section_main
     # *previous* install left behind, so the pair stays symmetrical with 64-bit.
     Delete "$INSTDIR\obs-plugins\32bit\sentry-crash.exe"
 
-    Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
-    DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_CODE_NAME}"
+    Delete "$INSTDIR\selive-portable.ini"
+    Delete "$INSTDIR\streamelements.ico"
+    ${If} $g_portable == "0"
+        Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
+        DeleteRegKey HKLM "${SE_UNINSTALL_KEY}"
+    ${EndIf}
 
     Delete /REBOOTOK "$EXEPATH"
 
     SetRebootFlag true
+    Goto done
+
+unsafe_layout:
+    Push "Could not safely remove SE.Live plug-in files. Close all OBS Studio instances and try again."
+    Call AbortByLocalError
+done:
 SectionEnd
 
 Function .onGUIEnd
@@ -272,6 +283,17 @@ Function QueryInstallDir
     StrCmp "$INSTDIR" "" query done
 
 query:
+    IfFileExists "$EXEDIR\selive-portable.ini" local
+    IfFileExists "$EXEDIR\streamelements.ico" local
+    ClearErrors
+    ReadRegStr $INSTDIR HKLM "${SE_UNINSTALL_KEY}" "InstallLocation"
+    StrCmp "$INSTDIR" "" query64 done
+
+local:
+    StrCpy $INSTDIR "$EXEDIR"
+    Goto done
+
+query64:
     # Query 64bit location
     ClearErrors
     ReadRegStr $INSTDIR HKLM "SOFTWARE\WOW6432Node\OBS Studio" ""

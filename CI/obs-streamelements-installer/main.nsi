@@ -1,3 +1,6 @@
+Unicode true
+RequestExecutionLevel admin
+
 !include common.nsh
 !include "FileFunc.nsh"
 !include "TextFunc.nsh"
@@ -7,6 +10,7 @@
 !include "Version.generated.nsh"
 
 !include "science.nsh"
+!include "..\selive-windows-layout.nsh"
 
 # Installer file name
 OutFile "obs-streamelements-setup.exe"
@@ -24,9 +28,6 @@ AllowSkipFiles off
 FileErrorText "Can not write to file:$\r$\n$0$\r$\n$\r$\nOBS Studio or one of its components might not have finished shutting down yet.$\r$\n$\r$\nPlease wait for a few moments and try again."
 
 Var /GLOBAL AutoStart
-
-ReserveFile "resources\obs-probe-libobs-version-32.exe"
-ReserveFile "resources\obs-probe-libobs-version-64.exe"
 
 ReserveFile "resources\MicrosoftEasyFix51044.msi"
 
@@ -61,6 +62,10 @@ ReserveFile "resources\MicrosoftEasyFix51044.msi"
     Var /GLOBAL g_downloadText
     Var /GLOBAL g_obsTempPath32
     Var /GLOBAL g_obsTempPath64
+    Var /GLOBAL g_pluginStage
+    Var /GLOBAL g_pluginBackup
+    Var /GLOBAL g_legacyModuleBackup
+    Var /GLOBAL g_hadLegacyModule
 
     Var /GLOBAL g_scienceFields
     Var /GLOBAL g_scienceProps
@@ -338,6 +343,12 @@ Function LockedListShow
     SetPluginUnload alwaysoff
     NSISLockDetector::AddWildcardPattern "$INSTDIR\*.exe"
     NSISLockDetector::AddWildcardPattern "$INSTDIR\*.dll"
+    NSISLockDetector::AddWildcardPattern "$INSTDIR\bin\64bit\obs64.exe"
+    NSISLockDetector::AddWildcardPattern "$INSTDIR\obs-plugins\64bit\obs-streamelements*.dll"
+    NSISLockDetector::AddWildcardPattern "$g_pluginDir\*.dll"
+    NSISLockDetector::AddWildcardPattern "$g_pluginDir\*.exe"
+    NSISLockDetector::AddWildcardPattern "$g_legacyBin\*.dll"
+    NSISLockDetector::AddWildcardPattern "$g_legacyBin\sentry-crash.exe"
     NSISLockDetector::SetMode "restartmanager"
     NSISLockDetector::Dialog
     ;LockedList::AddFolder $INSTDIR\bin
@@ -518,9 +529,175 @@ Function InstallMSRedist32
     Pop $9
 FunctionEnd
 
+; The binary, its own helpers and WER dependencies always travel together.
+; Keep the CI input layout independent of the two installed layouts.
+!define SE_PAYLOAD "..\download\obs-streamelements-core\build64_qt6"
+!define SE_INPUT_BIN "${SE_PAYLOAD}\obs-plugins\64bit"
+!macro ExtractSEModule directory
+    SetOutPath "${directory}"
+    File "${SE_INPUT_BIN}\${SE_MODULE}.dll"
+    File "${SE_INPUT_BIN}\${SE_MODULE}.pdb"
+    File /nonfatal "${SE_INPUT_BIN}\obs-streamelements-set-machine-config.*"
+    File /nonfatal "${SE_INPUT_BIN}\${SE_MODULE}-streamelements-restore-script-host.*"
+    File /nonfatal "${SE_INPUT_BIN}\sentry-crash.exe"
+    File /nonfatal "${SE_INPUT_BIN}\se-crash-wer.dll"
+    ; Never beside obs64.exe: the SDK would register the ungated WER DLL.
+    File /nonfatal "${SE_INPUT_BIN}\sentry-wer.dll"
+!macroend
+
+!macro ExtractSEData directory
+    SetOutPath "${directory}"
+    File /r "${SE_PAYLOAD}\data\obs-plugins\${SE_MODULE}\*.*"
+!macroend
+
+; Create the ProgramData payload root with an explicit, inheritable ACL.
+; Builtin Users may create directories in ProgramData; do not write into a
+; pre-existing staging path. This installer is built with 32-bit NSIS.
+Function CreateProtectedDirectory
+    System::Call 'advapi32::ConvertStringSecurityDescriptorToSecurityDescriptorW(w "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)", i 1, *p .r1, p 0) i .r3'
+    StrCmp $3 0 error
+    System::Call '*(i 12, p r1, i 0) p .r2'
+    System::Call 'kernel32::CreateDirectoryW(w r0, p r2) i .r3'
+    System::Free $2
+    System::Call 'kernel32::LocalFree(p r1) p'
+    StrCmp $3 0 error
+    ClearErrors
+    Return
+error:
+    SetErrors
+FunctionEnd
+
+Function InstallSELivePayload
+    ClearErrors
+    ${If} $g_portable == "1"
+        CreateDirectory "$g_pluginBase"
+        IfErrors failed
+    ${Else}
+        ${GetParent} "$g_pluginBase" $0
+        IfFileExists "$0" +3
+            Call CreateProtectedDirectory
+            IfErrors failed
+        Call CheckSELiveSharedDirectory
+        IfErrors failed
+        StrCpy $0 "$g_pluginBase"
+        IfFileExists "$0" +3
+            Call CreateProtectedDirectory
+            IfErrors failed
+        Call CheckSELiveSharedDirectory
+        IfErrors failed
+        StrCpy $0 "$g_pluginDir"
+        IfFileExists "$0" 0 +3
+            Call CheckSELiveSharedDirectory
+            IfErrors failed
+    ${EndIf}
+    GetTempFileName $g_pluginStage "$g_pluginBase"
+    IfErrors failed
+    Delete "$g_pluginStage"
+    IfErrors failed
+    StrCpy $g_pluginBackup "$g_pluginStage.old"
+
+    ${If} $g_portable == "1"
+        CreateDirectory "$g_pluginStage"
+    ${Else}
+        StrCpy $0 "$g_pluginStage"
+        Call CreateProtectedDirectory
+    ${EndIf}
+    IfErrors failed
+
+    !insertmacro ExtractSEData "$g_pluginStage\data"
+    IfErrors discard_stage
+    !insertmacro ExtractSEModule "$g_pluginStage"
+    IfErrors discard_stage
+
+    ${If} $g_portable == "0"
+        ; OBS 32 searches the nested path; OBS 33 searches the flat path
+        ; first. Both use the same data directory and DLL basename.
+        !insertmacro ExtractSEModule "$g_pluginStage\bin\64bit"
+        IfErrors discard_stage
+    ${EndIf}
+    SetOutPath "$INSTDIR"
+
+    ; Save the current tree until publication completes. The staging and
+    ; backup folders have different names, so OBS cannot discover them.
+    IfFileExists "$g_pluginDir" 0 publish
+    Rename "$g_pluginDir" "$g_pluginBackup"
+    IfErrors discard_stage
+publish:
+    Rename "$g_pluginStage" "$g_pluginDir"
+    IfErrors restore_tree
+
+    ; Retire the OBS-root DLL on standard installs before launching OBS.
+    ; Use a reversible rename: silently leaving a locked DLL would allow
+    ; OBS 32 to discover two plug-ins.
+    StrCpy $g_legacyModuleBackup "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll.selive-old"
+    StrCpy $g_hadLegacyModule "0"
+    IfFileExists "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll" 0 portable_payload
+    Rename "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll" "$g_legacyModuleBackup"
+    IfErrors restore_published_tree
+    StrCpy $g_hadLegacyModule "1"
+
+portable_payload:
+    ${If} $g_portable == "1"
+        !insertmacro ExtractSEData "$g_legacyData"
+        IfErrors restore_legacy_module
+        !insertmacro ExtractSEModule "$g_legacyBin"
+        IfErrors restore_legacy_module
+    ${EndIf}
+
+    SetOutPath "$INSTDIR"
+    Delete "$g_legacyModuleBackup"
+    !insertmacro SEDeleteLegacyAliases "$INSTDIR\obs-plugins\64bit"
+    ${If} $g_portable == "0"
+        !insertmacro SEDeletePayload "$INSTDIR\obs-plugins\64bit"
+        RMDir /r "$INSTDIR\data\obs-plugins\${SE_MODULE}"
+    ${EndIf}
+    ; Only remove the generic Sentry names from the shared legacy directory
+    ; when we know SE.Live was installed there. For portable upgrades keep
+    ; the helpers if the new payload is still using Sentry.
+    ${If} $g_hadLegacyModule == "1"
+        ${If} $g_portable == "0"
+        ${OrIfNot} ${FileExists} "$g_pluginDir\sentry-crash.exe"
+            !insertmacro SEDeleteSentryPayload "$INSTDIR\obs-plugins\64bit"
+            !insertmacro SEDeleteWerValue "$INSTDIR\obs-plugins\64bit"
+        ${EndIf}
+    ${EndIf}
+    RMDir /r "$g_pluginBackup"
+    Return
+
+restore_legacy_module:
+    Delete "$g_legacyBin\${SE_MODULE}.dll"
+    StrCmp $g_hadLegacyModule "1" 0 restore_published_tree
+    Rename "$g_legacyModuleBackup" "$g_legacyBin\${SE_MODULE}.dll"
+restore_published_tree:
+    SetOutPath "$INSTDIR"
+    Rename "$g_pluginDir" "$g_pluginStage"
+restore_tree:
+    IfFileExists "$g_pluginBackup" 0 discard_stage
+    Rename "$g_pluginBackup" "$g_pluginDir"
+discard_stage:
+    SetOutPath "$INSTDIR"
+    RMDir /r "$g_pluginStage"
+failed:
+    Push "Could not install SE.Live plug-in files. Close all OBS Studio instances and try again."
+    Call AbortByLocalError
+FunctionEnd
+
 Section "${PRODUCT_SHORT_NAME} Add-On" section_install_streamelements
     # DetailPrint to appear both in details view and status bar
     SetDetailsPrint both
+
+    ; Re-probe after the optional OBS install and before touching its files.
+    Call ResolveSELiveLayout
+    Call CheckObsStudioVersion
+    ${If} $g_obsVersion == ""
+        Push "Select a Windows x64 OBS Studio ${OBS_REQUIRE_VERSION} or newer installation."
+        Call AbortByLocalError
+    ${EndIf}
+    ${VersionCompare} "${OBS_REQUIRE_VERSION}" "$g_obsVersion" $R0
+    ${If} $R0 == "1"
+        Push "This OBS Studio installation requires an update to ${OBS_REQUIRE_VERSION} or newer."
+        Call AbortByLocalError
+    ${EndIf}
 
     Call InstallMSRedist64
     Call InstallMSRedist32
@@ -554,21 +731,7 @@ Section "${PRODUCT_SHORT_NAME} Add-On" section_install_streamelements
     # We need this for "Launch when I click finish" to work properly
     System::Call 'Kernel32::SetEnvironmentVariable(t, t)i ("QT_SCALE_FACTOR_ROUNDING_POLICY", "RoundPreferFloor").r0'
 
-    #########################################################################
-    # Icon & uninstaller
-    #########################################################################
-
-    File /oname=streamelements.ico resources\icon.ico
-
-    File /oname=obs-streamelements-uninstaller.exe ..\obs-streamelements-uninstaller\obs-streamelements-uninstaller.exe
-
-    #########################################################################
-    # Data
-    #########################################################################
-
-    SetOutPath $INSTDIR\data\obs-plugins\obs-streamelements-core
-
-    File /r ..\download\obs-streamelements-core\build64_qt6\data\obs-plugins\obs-streamelements-core\*.*
+    Call InstallSELivePayload
 
     #########################################################################
     # 64 bit
@@ -587,14 +750,11 @@ Section "${PRODUCT_SHORT_NAME} Add-On" section_install_streamelements
     #
     # Deleting first and restoring from the package is simpler than teaching the
     # installer which backend it is carrying, and is correct in both directions.
-    # The sentry daemon lives in obs-plugins\64bit, so it is cleared there.
+    # Sentry lives beside the plug-in, not in this OBS executable directory.
     Delete "$INSTDIR\bin\64bit\BsSndRpt64.exe"
     Delete "$INSTDIR\bin\64bit\BugSplat64.dll"
     Delete "$INSTDIR\bin\64bit\BugSplatHD64.exe"
     Delete "$INSTDIR\bin\64bit\BugSplatRc64.dll"
-    Delete "$INSTDIR\obs-plugins\64bit\sentry-crash.exe"
-    Delete "$INSTDIR\obs-plugins\64bit\se-crash-wer.dll"
-    Delete "$INSTDIR\obs-plugins\64bit\sentry-wer.dll"
 
     # /nonfatal on the crash-reporting runtime: which of these exists depends on
     # STREAMELEMENTS_CRASH_HANDLER at build time, and the installer has no way to
@@ -605,53 +765,6 @@ Section "${PRODUCT_SHORT_NAME} Add-On" section_install_streamelements
     File /nonfatal ..\download\obs-streamelements-core\build64_qt6\bin\64bit\BugSplatHD64.exe
     File /nonfatal ..\download\obs-streamelements-core\build64_qt6\bin\64bit\BugSplatRc64.dll
 
-    SetOutPath $INSTDIR\obs-plugins\64bit\locales
-
-    File /nonfatal ..\download\obs-streamelements-core\build64_qt6\obs-plugins\64bit\locales\*.*
-
-    SetOutPath $INSTDIR\obs-plugins\64bit
-
-    File /oname=obs-streamelements-core.dll ..\download\obs-streamelements-core\build64_qt6\obs-plugins\64bit\obs-streamelements-core.dll
-    File /oname=obs-streamelements-core.pdb ..\download\obs-streamelements-core\build64_qt6\obs-plugins\64bit\obs-streamelements-core.pdb
-    
-    File /nonfatal ..\download\obs-streamelements-core\build64_qt6\obs-plugins\64bit\obs-streamelements-set-machine-config.*
-
-    # The Sentry crash daemon. It writes and uploads the minidump out of
-    # process, and the handler looks for it beside its own module -- so it has
-    # to land here, next to obs-streamelements-core.dll, not in bin\64bit.
-    # /nonfatal because a BugSplat build does not produce it.
-    File /nonfatal ..\download\obs-streamelements-core\build64_qt6\obs-plugins\64bit\sentry-crash.exe
-
-    # The two WER runtime exception modules (CORE-864). Heap corruption and
-    # every __fastfail bypass SEH, so nothing in the crashing process ever sees
-    # them; these are what capture that class, out of process, from inside
-    # WerFault.exe.
-    #
-    # se-crash-wer.dll is ours. It applies the module-of-interest gate and the
-    # standing-consent check, then forwards to sentry's module. The handler
-    # registers it by absolute path, resolved beside its own module, which is
-    # why it can live here.
-    #
-    # sentry-wer.dll must land HERE and nowhere else, and specifically NOT in
-    # bin\64bit next to obs64.exe. sentry-native's wer_default_path() joins
-    # "sentry-wer.dll" onto the host executable's directory and registers
-    # whatever it finds there; a copy in bin\64bit would therefore get
-    # registered by sentry itself, and sentry's module claims every fast-fail
-    # in the process -- OBS's own and every other plug-in's -- with no gate at
-    # all. Keeping it here is what keeps ours the only registered module.
-    #
-    # /nonfatal for the same reason as the daemon above: a BugSplat build
-    # produces neither.
-    File /nonfatal ..\download\obs-streamelements-core\build64_qt6\obs-plugins\64bit\se-crash-wer.dll
-    File /nonfatal ..\download\obs-streamelements-core\build64_qt6\obs-plugins\64bit\sentry-wer.dll
-
-    Delete /REBOOTOK "$OUTDIR\obs-streamelements.dll"
-    Delete /REBOOTOK "$OUTDIR\obs-streamelements.pdb"
-
-    Delete "$OUTDIR\obs-streamelements.qt5.dymod"
-    Delete "$OUTDIR\obs-streamelements.qt5.pdb"
-    Delete "$OUTDIR\obs-streamelements-core.qt5.dymod"
-    Delete "$OUTDIR\obs-streamelements-core.qt5.pdb"
 
     #########################################################################
     # 32 bit
@@ -702,17 +815,33 @@ skip_obs_32:
     ; -- Remove OBS safe mode marker
     ; --------------------------------------------------------------------------------------
 
-    SetShellVarContext current
-    Delete "$APPDATA\obs-studio\safe_mode"
-
-    SetShellVarContext all
-    Delete "$APPDATA\obs-studio\safe_mode"
+    ${If} $g_portable == "0"
+        SetShellVarContext current
+        Delete "$APPDATA\obs-studio\safe_mode"
+        SetShellVarContext all
+        Delete "$APPDATA\obs-studio\safe_mode"
+        SetShellVarContext current
+    ${EndIf}
 
     ; --------------------------------------------------------------------------------------
     ; -- Uninstall info
     ; --------------------------------------------------------------------------------------
 
     ; http://nsis.sourceforge.net/Add_uninstall_information_to_Add/Remove_Programs
+
+    SetOutPath "$INSTDIR"
+    File /oname=streamelements.ico resources\icon.ico
+    File /oname=obs-streamelements-uninstaller.exe ..\obs-streamelements-uninstaller\obs-streamelements-uninstaller.exe
+
+    ${If} $g_portable == "1"
+        ; Remember explicit /PORTABLE installs even without an OBS marker.
+        WriteINIStr "$INSTDIR\selive-portable.ini" "SE.Live" "Portable" "1"
+        ReadRegStr $0 HKLM "${SE_UNINSTALL_KEY}" "InstallLocation"
+        ${If} $0 == $INSTDIR
+            DeleteRegKey HKLM "${SE_UNINSTALL_KEY}"
+        ${EndIf}
+        Goto uninstall_info_done
+    ${EndIf}
 
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_CODE_NAME}" \
                 "DisplayName" "${PRODUCT_NAME}"
@@ -742,6 +871,7 @@ skip_obs_32:
                 "NoRepair" "1"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_CODE_NAME}" \
                 "Comments" "${PRODUCT_NAME} v${PRODUCT_VERSION} (Setup v${SETUP_VERSION})"
+uninstall_info_done:
 SectionEnd
 
 ; Modern install component descriptions
@@ -805,6 +935,13 @@ Function VerifyObsStudioInstalled
 
     # Check OBS version
     Call CheckObsStudioVersion
+    Call ResolveSELiveLayout
+
+    ; Never replace a portable tree with the upstream standard installer.
+    ; A valid portable target does not need the OBS download section.
+    ${If} $g_portable == "1"
+        Return
+    ${EndIf}
 
     ; No OBS Studio
     StrCmp "$g_obsVersion" "" no_obs
@@ -845,51 +982,18 @@ FunctionEnd
 
 Function CheckObsStudioVersion
     StrCpy $g_obsVersion ""
-
-    # Check if OBS already exists
-    IfFileExists "$INSTDIR\bin\64bit\obs64.exe" check_obs_64
-    IfFileExists "$INSTDIR\bin\32bit\obs32.exe" check_obs_32
-
-    goto no_obs
-
-    check_obs_64:
-        ${If} ${RunningX64}
-            File /oname=$PLUGINSDIR\obs-probe-libobs-version-64.exe "resources\obs-probe-libobs-version-64.exe"
-            SetOutPath "$INSTDIR\bin\64bit"
-            nsExec::ExecToStack '"$PLUGINSDIR\obs-probe-libobs-version-64.exe"'
-            Pop $0 ; Return
-            Pop $g_obsVersion ; Output
-            StrCmp "$g_obsVersion" "" check_obs_32
-            StrCmp "$0" "0" has_obs_64 no_obs
-        ${EndIf}
-
-    check_obs_32:
-        File /oname=$PLUGINSDIR\obs-probe-libobs-version-32.exe "resources\obs-probe-libobs-version-32.exe"
-        SetOutPath "$INSTDIR\bin\32bit"
-        nsExec::ExecToStack '"$PLUGINSDIR\obs-probe-libobs-version-32.exe"'
-        Pop $0 ; Return
-        Pop $g_obsVersion ; Output
-        StrCmp "$g_obsVersion" "" no_obs
-        StrCmp "$0" "0" has_obs_32 no_obs
-
-    has_obs_64:
-        goto verify_files
-
-    has_obs_32:
-        goto verify_files
-
-    verify_files:
-        goto has_obs
-
-    no_obs:
-        StrCpy $g_obsVersion ""
-        goto done
-
-    has_obs:
-        goto done
-
-    done:
-        ${Trim} $g_obsVersion $g_obsVersion
+    ${If} ${RunningX64}
+        ; Read version resources without loading executable code from
+        ; the target directory (in particular, a user-writable ZIP).
+        ClearErrors
+        GetDLLVersion "$INSTDIR\bin\64bit\obs64.exe" $0 $1
+        ${Unless} ${Errors}
+            IntOp $2 $0 >> 16
+            IntOp $3 $0 & 0xffff
+            IntOp $4 $1 >> 16
+            StrCpy $g_obsVersion "$2.$3.$4"
+        ${EndUnless}
+    ${EndIf}
 FunctionEnd
 
 ;----------------------------------------------------------------------------
@@ -1062,7 +1166,11 @@ Function ObsExecProgram
         SetOutPath "$INSTDIR\bin\64bit"
 
         ; Start OBS
-        Exec "$INSTDIR\bin\64bit\obs64.exe"
+        ${If} $g_portable == "1"
+            Exec '"$INSTDIR\bin\64bit\obs64.exe" --portable'
+        ${Else}
+            Exec '"$INSTDIR\bin\64bit\obs64.exe"'
+        ${EndIf}
     ${Else}
         ; Set working dir
         SetOutPath "$INSTDIR\bin\32bit"
@@ -1076,7 +1184,9 @@ Function CreateDesktopShortCut
     StrCpy $g_instCreateDesktopShortCut "true"
 
     ${If} ${RunningX64}
-        CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\bin\64bit\obs64.exe" "" "$INSTDIR\streamelements.ico"
+        ${If} $g_portable == "0"
+            CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\bin\64bit\obs64.exe" "" "$INSTDIR\streamelements.ico"
+        ${EndIf}
     ${Else}
         CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\bin\32bit\obs32.exe" "" "$INSTDIR\streamelements.ico"
     ${EndIf}
