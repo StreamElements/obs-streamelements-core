@@ -8,10 +8,10 @@ with OBS: four module entry points, one frontend event callback, and the one
 
 | entry point | what it does |
 | --- | --- |
-| `obs_module_load` | logs the version and registers one source type, `audio_wrapper_source`. **Nothing else.** No object graph, no UI, no services. |
-| `obs_module_post_load` | installs the OBS close watcher (below) and registers the frontend event callback. The earliest point at which the main window may exist. |
-| `handle_obs_frontend_event` | the real lifecycle: `FINISHED_LOADING` builds everything, `EXIT` / `SCRIPTING_SHUTDOWN` tears it down. |
-| `obs_module_unload` | logs remaining objects, prints `shutdown complete`, and runs `SETRACE_DUMP()`. |
+| `obs_module_load` | on Windows, claims the OBS process before registering `audio_wrapper_source`; rejects a second DLL copy without registering anything. No object graph, UI or services. |
+| `obs_module_post_load` | installs the OBS close watcher (below) and registers the frontend event callback once. The earliest point at which the main window may exist. |
+| `handle_obs_frontend_event` | `FINISHED_LOADING` builds the root once, `EXIT` / `SCRIPTING_SHUTDOWN` tears it down. |
+| `obs_module_unload` | logs remaining objects, prints `shutdown complete`, runs `SETRACE_DUMP()` and releases the Windows process claim. |
 
 That last line is why a measured run has to end in a *clean* shutdown: the
 reference-accounting dump and the leak log only exist if `obs_module_unload`
@@ -25,9 +25,17 @@ keys in `data/locale/en-US.ini`.
 
 ## Start-up
 
+The Windows claim is a named mutex keyed by OBS's process ID. No thread
+locks or waits on it: existence is the claim, and the first DLL keeps its
+handle open. DLL-local statics cannot prevent two independently mapped copies
+from creating separate menus and docks. The process claim is a backstop;
+[the installer](build.md#windows-install-layouts) still keeps only one
+OBS-32-visible copy per target, and OBS 33 skips matching legacy names
+after loading the new location.
+
 <figure class="se-fig">
 <div class="se-fig-scroll">
-<svg viewBox="0 0 880 650" role="img" aria-label="Start-up in four steps. obs_module_load registers audio_wrapper_source and nothing else. obs_module_post_load installs the OBS close watcher and the frontend event callback. OBS then loads its own UI. On OBS_FRONTEND_EVENT_FINISHED_LOADING, inside a StreamElementsInitializeScope that suppresses event pumping, SEMain is created and initialised: SEConfig first because everything may read it, SECrashHandler second so a crash in the rest is reportable, then the empty SEApiServices container, then about 39 services in dependency order, PublishApiServices, WatchServicesForTeardownAudit, then apiServices ready is set to true which is the dispatch gate, then docks, background workers and the central widget, then SENoteInitializeCompleted. Finally init done is logged.">
+<svg viewBox="0 0 880 650" role="img" aria-label="Start-up in four steps. On Windows, obs_module_load claims the process before registering audio_wrapper_source. obs_module_post_load installs the OBS close watcher and registers the frontend event callback once. OBS then loads its own UI. On the first OBS_FRONTEND_EVENT_FINISHED_LOADING, inside a StreamElementsInitializeScope that suppresses event pumping, SEMain is created and initialised: SEConfig first because everything may read it, SECrashHandler second so a crash in the rest is reportable, then the empty SEApiServices container, then about 39 services in dependency order, PublishApiServices, WatchServicesForTeardownAudit, then apiServices ready is set to true which is the dispatch gate, then docks, background workers and the central widget, then SENoteInitializeCompleted. Finally init done is logged.">
 <title>The start-up sequence, and where the dispatch gate opens</title>
 <path class="se-edge" d="M 54,20 V 142 M 54,178 V 618"/>
 <path class="se-frame" d="M 54,142 V 178"/>
@@ -38,7 +46,7 @@ keys in `data/locale/en-US.ini`.
 <circle class="se-head" cx="54" cy="618" r="5"/>
 <rect class="se-box" x="78" y="20" width="460" height="50" rx="6"/>
 <text class="se-id" x="98" y="42">obs_module_load</text>
-<text class="se-sub" x="98" y="60">registers audio_wrapper_source, and nothing else</text>
+<text class="se-sub" x="98" y="60">claims Windows process, registers audio_wrapper_source</text>
 <rect class="se-box" x="78" y="92" width="460" height="50" rx="6"/>
 <text class="se-id" x="98" y="114">obs_module_post_load</text>
 <text class="se-sub" x="98" y="132">InstallObsCloseWatcher(); add_event_callback</text>

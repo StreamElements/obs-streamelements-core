@@ -15,6 +15,9 @@
 #include <QList>
 #include <QStatusBar>
 #include <QMessageBox>
+#include <QDir>
+#include <QFileInfo>
+#include <QRegularExpression>
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
@@ -301,6 +304,51 @@ static void reset_auto_use_last_response()
 // @param package_url		update package EXE url
 // @param package_arguments	update package EXE command-line args
 //
+#ifdef _WIN32
+static bool StartWindowsUpdate(const QString &package, QString arguments)
+{
+	const QFileInfo exe(QCoreApplication::applicationFilePath());
+	QDir root = exe.absoluteDir();
+	if (exe.fileName().compare("obs64.exe", Qt::CaseInsensitive) != 0 ||
+	    root.dirName().compare("64bit", Qt::CaseInsensitive) != 0 ||
+	    !root.cdUp() ||
+	    root.dirName().compare("bin", Qt::CaseInsensitive) != 0 ||
+	    !root.cdUp()) {
+		blog(LOG_ERROR,
+		     "obs-streamelements-core: updater: could not locate the running OBS installation");
+		return false;
+	}
+
+	bool portable = false;
+	const auto cmdline = obs_get_cmdline_args();
+	for (int i = 1; i < cmdline.argc; ++i) {
+		const auto arg = QString::fromUtf8(cmdline.argv[i]);
+		portable |= arg == "--portable" || arg == "-p";
+	}
+	for (const auto *marker :
+	     {"portable_mode", "portable_mode.txt", "obs_portable_mode",
+	      "obs_portable_mode.txt"})
+		portable |= QFileInfo::exists(root.filePath(marker));
+
+	// NSIS reads /D= as the unquoted remainder of the command line.
+	// Rebuild it from the *host*, not the loaded DLL (which can now be in
+	// ProgramData or in <root>/plugins). Preserve the earlier options.
+	arguments = arguments.trimmed();
+	const auto destination = arguments.indexOf(QRegularExpression(
+		R"((?:^|\s)/D=)", QRegularExpression::CaseInsensitiveOption));
+	if (destination >= 0)
+		arguments.truncate(destination);
+	if (portable)
+		arguments += " /PORTABLE";
+	arguments += " /D=" + QDir::toNativeSeparators(root.absolutePath());
+
+	QProcess process;
+	process.setProgram(package);
+	process.setNativeArguments(arguments.trimmed());
+	return process.startDetached();
+}
+#endif
+
 static void download_update_package_async(std::string package_url,
 					  std::string package_arguments,
 					  void (*callback)())
@@ -360,34 +408,27 @@ static void download_update_package_async(std::string package_url,
 					"Software update package downloaded, starting update process...",
 					false);
 
-#ifdef __APPLE__
-                std::string command = "/usr/bin/open \"";
+#ifdef _WIN32
+				const bool started = StartWindowsUpdate(
+					QString::fromUtf8(
+						context->packageFilePath),
+					QString::fromStdString(
+						context->package_arguments));
+#else
+		std::string command = "/usr/bin/open \"";
                 command += context->packageFilePath;
                 command += "\"";
-#else
-				// Build update package command line
-				std::string command = "\"";
-				command += context->packageFilePath;
-				command += "\"";
-
-				if (context->package_arguments.size() > 0) {
-					command += " ";
-					command += context->package_arguments;
-				}
-#endif
-
-                blog(LOG_INFO, "obs-streamelements-core: updater: ready to start update process: %s", command.c_str());
-
 				QStringList tokens = QProcess::splitCommand(QString(command.c_str()));
 				command = tokens[0].toStdString();
 				tokens.erase(tokens.begin());
-
-                // Start update package process
 				QProcess proc;
-				if (proc.startDetached(
-					    QString(command.c_str()), tokens)) {
+				const bool started = proc.startDetached(
+					QString(command.c_str()), tokens);
+#endif
+				if (started) {
 					// Successfully started update process
-                    blog(LOG_INFO, "obs-streamelements-core: updater: started update process: %s", command.c_str());
+					blog(LOG_INFO,
+					     "obs-streamelements-core: updater: started update process");
 
 					// Quit OBS
 					// QApplication::quit();
@@ -396,7 +437,7 @@ static void download_update_package_async(std::string package_url,
 						"close",
 						Qt::QueuedConnection);
 				} else {
-					// Failed starting update process
+				// Failed starting update process
 #ifdef _WIN32
 					wchar_t *wmsg = NULL;
 					wchar_t *wtitle = NULL;
@@ -418,16 +459,21 @@ static void download_update_package_async(std::string package_url,
 					bfree(wtitle);
 					bfree(wmsg);
 #else
-                    blog(LOG_ERROR, "obs-streamelements-core: updater: failed starting update process");
-                    
-                    QtExecSync([]() {
-                        QMainWindow *obs_main_window = (QMainWindow *)
-                            obs_frontend_get_main_window();
+					blog(LOG_ERROR,
+					     "obs-streamelements-core: updater: failed starting update process");
 
-                        QMessageBox::critical(obs_main_window, Message_UpdateFailed_Title, Message_UpdateFailed_Text);
-                    });
+					QtExecSync([]() {
+						QMainWindow *obs_main_window =
+							(QMainWindow *)
+								obs_frontend_get_main_window();
+
+						QMessageBox::critical(
+							obs_main_window,
+							Message_UpdateFailed_Title,
+							Message_UpdateFailed_Text);
+					});
 #endif
-                }
+				}
 
 				context->callback();
 			} else {
@@ -664,6 +710,29 @@ static void check_for_updates_async(bool allowUseLastResponse, bool silent,
 								allow_downgrade;
 						}
 
+#ifdef _WIN32
+						// Legacy installers do not remove the new
+						// copies. OBS could keep using the newer
+						// one, or OBS 32 could find both copies.
+						if (update_available &&
+						    avail_version_number <
+							    installed_version_number &&
+						    !config_get_bool(
+							    manifest,
+							    "obs-browser",
+							    "windows_dual_plugin_layout")) {
+							update_available =
+								false;
+							blog(LOG_WARNING,
+							     "obs-streamelements-core: updater: refusing downgrade to an installer that cannot remove both plug-in layouts");
+							if (!context->silent)
+								ShowStatusBarMessage(
+									obs_module_text(
+										"StreamElements.Updater.LegacyDowngrade"),
+									true);
+						}
+#endif
+
 						if (update_available) {
 							ShowStatusBarMessage(
 								"Software update available.",
@@ -735,42 +804,6 @@ static void check_for_updates_async(bool allowUseLastResponse, bool silent,
                                         "package_arguments_g2");
                             }
                             
-							// Get absolute path to our OBS module, we'll
-							// use it to build the destination folder path
-							char *abs_module_dl_path = os_get_abs_path_ptr(
-								obs_get_module_binary_path(
-									obs_current_module()));
-
-							std::string module_dl_path =
-								abs_module_dl_path;
-
-							bfree(abs_module_dl_path);
-
-							// Replace '/' with '\\'
-							module_dl_path =
-								replace_substr(
-									module_dl_path,
-									"/",
-									"\\");
-
-							// Remove last 3 path components
-							for (int i = 0; i < 3;
-							     ++i) {
-								module_dl_path =
-									module_dl_path
-										.substr(0,
-											module_dl_path
-												.find_last_of(
-													'\\'));
-							}
-
-							// Replace '${OBS_INSTALL_DIR}' with module_dl_path
-							package_arguments = replace_substr(
-								package_arguments,
-								"${OBS_INSTALL_DIR}",
-								module_dl_path
-									.c_str());
-
 							// Extract release notes
 							std::string
 								release_notes;

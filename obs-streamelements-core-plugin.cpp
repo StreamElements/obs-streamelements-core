@@ -16,6 +16,11 @@
 #include <QObject>
 #include <QEvent>
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <windows.h>
+#endif
+
 #include "json11/json11.hpp"
 #include "obs-websocket-api/obs-websocket-api.h"
 #include "cef-headers.hpp"
@@ -101,9 +106,43 @@ static void log_remaining_objects()
 
 /* ========================================================================= */
 
+#ifdef _WIN32
+// DLL-local state is not shared by two copies at different paths. The
+// kernel object is shared by those copies, but not by another OBS process.
+// We hold a handle, not the mutex lock: there is nothing to wait for.
+static HANDLE s_moduleClaim = nullptr;
+
+static bool ClaimModuleForProcess()
+{
+	const auto name = L"Local\\StreamElements.SE.Live.OBS." +
+			  std::to_wstring(GetCurrentProcessId());
+	SetLastError(ERROR_SUCCESS);
+	const HANDLE claim = CreateMutexW(nullptr, FALSE, name.c_str());
+	const DWORD error = GetLastError();
+
+	if (!claim || error == ERROR_ALREADY_EXISTS) {
+		if (claim)
+			CloseHandle(claim);
+
+		blog(LOG_WARNING,
+		     "[obs-streamelements-core]: refusing a second SE.Live module, or could not claim this process (Win32 error %lu)",
+		     static_cast<unsigned long>(error));
+		return false;
+	}
+
+	s_moduleClaim = claim;
+	return true;
+}
+#endif
+
 MODULE_EXPORT bool obs_module_load(void)
 {
 #if ENABLE_PLUGIN
+#ifdef _WIN32
+	if (!ClaimModuleForProcess())
+		return false;
+#endif
+
 	std::string version = GetSEPluginVersionString();
 
 	blog(LOG_INFO, "[obs-streamelements-core]: Version %s",
@@ -263,6 +302,8 @@ static void InstallObsCloseWatcher()
 // places, and the last of those was this file creating it (CORE-757).
 //
 static std::shared_ptr<SEMain> s_main;
+static std::atomic<bool> s_startedInitialization{false};
+static std::atomic<bool> s_registeredFrontendCallback{false};
 
 void handle_obs_frontend_event(enum obs_frontend_event event, void *data)
 {
@@ -272,7 +313,8 @@ void handle_obs_frontend_event(enum obs_frontend_event event, void *data)
 
 	switch (event) {
 	case OBS_FRONTEND_EVENT_FINISHED_LOADING:
-		isRunning = true;
+		if (!isRunning || s_startedInitialization.exchange(true))
+			return;
 
 		// Belt and braces: obs_module_post_load() usually gets this,
 		// but the main window certainly exists by now.
@@ -355,6 +397,9 @@ void handle_obs_frontend_event(enum obs_frontend_event event, void *data)
 MODULE_EXPORT void obs_module_post_load(void)
 {
 #if ENABLE_PLUGIN
+	if (s_registeredFrontendCallback.exchange(true))
+		return;
+
 	// Earliest point the main window may exist. The update thread can in
 	// principle prompt before FINISHED_LOADING, so install as early as
 	// possible; the handler installs again if this was too early.
@@ -402,5 +447,9 @@ MODULE_EXPORT void obs_module_unload(void)
 	blog(LOG_INFO, "[obs-streamelements-core]: shutdown complete");
 
 	SETRACE_DUMP();
+#ifdef _WIN32
+	CloseHandle(s_moduleClaim);
+	s_moduleClaim = nullptr;
+#endif
 #endif
 }

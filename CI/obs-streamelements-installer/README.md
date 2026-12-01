@@ -24,6 +24,23 @@ obs-streamelements with optional obs-studio component installation package for W
 
 # Release procedure
 
+## Windows layout migration checks (CORE-2972)
+
+- Upgrade a legacy SE.Live 1141 install, then try a fresh install and an
+  uninstall. Verify the per-target DLLs match, and that profiles, scenes and
+  unrelated plug-ins survive. Test both a standard OBS install and an OBS
+  portable ZIP in a path with spaces. For a ZIP launched only with the
+  `--portable` flag, use `setup.exe /PORTABLE /D=<OBS root>` for the initial
+  install. `/D=` must be last and its value is not quoted.
+- With both layouts present, launch OBS 32.2.x and each OBS 33.0 patch.
+  Check one `init done` log line, one StreamElements menu, and one dock
+  and toggle per restored SE.Live dock. OBS 33 must load the flat DLL and
+  list it without **Legacy**; OBS 32 must load the fallback DLL.
+- Exercise the in-app update, including portable restart, and a locked
+  legacy DLL. Check the crash-handler companion files and WER registration
+  for the active DLL path. Uninstall the dual-layout build before manually
+  reinstalling a pre-migration SE.Live package.
+
 * Build obs-streamelements-setup.exe (obs-streamelements-installer)
 * Sign obs-streamelements-setup.exe with the code signing EV token on a sterile machine
 * Make sure that the signed EXE is clean according to the procedure below
