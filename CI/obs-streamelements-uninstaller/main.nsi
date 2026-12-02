@@ -116,18 +116,18 @@ Function LockedListShow
 
     DetailPrint "Checking for locked files..."
     SetPluginUnload alwaysoff
-    NSISLockDetector::AddWildcardPattern "$INSTDIR\bin\*.exe"
-    NSISLockDetector::AddWildcardPattern "$INSTDIR\bin\*.dll"
-    NSISLockDetector::AddWildcardPattern "$INSTDIR\obs-plugins\*.exe"
-    NSISLockDetector::AddWildcardPattern "$INSTDIR\obs-plugins\*.dll"
-    NSISLockDetector::AddWildcardPattern "$INSTDIR\data\*.exe"
-    NSISLockDetector::AddWildcardPattern "$INSTDIR\data\*.dll"
-    NSISLockDetector::AddWildcardPattern "$INSTDIR\bin\64bit\obs64.exe"
-    NSISLockDetector::AddWildcardPattern "$INSTDIR\obs-plugins\64bit\obs-streamelements*.dll"
-    NSISLockDetector::AddWildcardPattern "$g_pluginDir\*.dll"
-    NSISLockDetector::AddWildcardPattern "$g_pluginDir\*.exe"
-    NSISLockDetector::AddWildcardPattern "$g_legacyBin\*.dll"
-    NSISLockDetector::AddWildcardPattern "$g_legacyBin\sentry-crash.exe"
+    !insertmacro SEAddLockPattern "$INSTDIR\bin" "*.exe"
+    !insertmacro SEAddLockPattern "$INSTDIR\bin" "*.dll"
+    !insertmacro SEAddLockPattern "$INSTDIR\obs-plugins" "*.exe"
+    !insertmacro SEAddLockPattern "$INSTDIR\obs-plugins" "*.dll"
+    !insertmacro SEAddLockPattern "$INSTDIR\data" "*.exe"
+    !insertmacro SEAddLockPattern "$INSTDIR\data" "*.dll"
+    !insertmacro SEAddLockPattern "$INSTDIR\bin\64bit" "*obs64.exe"
+    !insertmacro SEAddLockPattern "$INSTDIR\obs-plugins\64bit" "*obs-streamelements*.dll"
+    !insertmacro SEAddLockPattern "$g_pluginDir" "*.dll"
+    !insertmacro SEAddLockPattern "$g_pluginDir" "*.exe"
+    !insertmacro SEAddLockPattern "$g_legacyBin" "*.dll"
+    !insertmacro SEAddLockPattern "$g_legacyBin" "*sentry-crash.exe"
     NSISLockDetector::SetMode "restartmanager"
     NSISLockDetector::Dialog
     ;LockedList::AddFolder $INSTDIR\bin
@@ -139,7 +139,7 @@ Function LockedListShow
 programs_error:
     Push "User refused to close running OBS components"
     Call AbortByLocalError
-    
+
 programs_ok:
     StrCpy $g_Locked_Files_Checked "true"
 already_checked:
