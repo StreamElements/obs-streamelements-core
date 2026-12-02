@@ -11,6 +11,7 @@ RequestExecutionLevel admin
 
 !include "science.nsh"
 !include "..\selive-windows-layout.nsh"
+!include "..\selive-windows-locks.nsh"
 
 # Installer file name
 OutFile "obs-streamelements-setup.exe"
@@ -326,7 +327,6 @@ ReserveFile "resources\MicrosoftEasyFix51044.msi"
     ; Language, must be located after MUI_PAGE_XXX macros above
     !insertmacro MUI_LANGUAGE "English"
 
-    Var /GLOBAL g_Locked_Files_Checked
     Var /GLOBAL g_TLS12_Enabled
 
 Function onGUIInit
@@ -335,36 +335,6 @@ FunctionEnd
 
 ;Function NullFunction
 ;FunctionEnd
-
-Function LockedListShow
-    StrCmp $g_Locked_Files_Checked "true" already_checked
-
-    DetailPrint "Checking for locked files..."
-    SetPluginUnload alwaysoff
-    NSISLockDetector::AddWildcardPattern "$INSTDIR\*.exe"
-    NSISLockDetector::AddWildcardPattern "$INSTDIR\*.dll"
-    NSISLockDetector::AddWildcardPattern "$INSTDIR\bin\64bit\obs64.exe"
-    NSISLockDetector::AddWildcardPattern "$INSTDIR\obs-plugins\64bit\obs-streamelements*.dll"
-    NSISLockDetector::AddWildcardPattern "$g_pluginDir\*.dll"
-    NSISLockDetector::AddWildcardPattern "$g_pluginDir\*.exe"
-    NSISLockDetector::AddWildcardPattern "$g_legacyBin\*.dll"
-    NSISLockDetector::AddWildcardPattern "$g_legacyBin\sentry-crash.exe"
-    NSISLockDetector::SetMode "restartmanager"
-    NSISLockDetector::Dialog
-    ;LockedList::AddFolder $INSTDIR\bin
-    ;LockedList::AddFolder $INSTDIR\obs-plugins
-    ;LockedList::Dialog /autonext /autoclose "" "" "" "Close All"
-    Pop $R0
-    StrCmp "$R0" "OK" programs_ok programs_error
-
-programs_error:
-    Push "User refused to close running OBS components"
-    Call AbortByLocalError
-    
-programs_ok:
-    StrCpy $g_Locked_Files_Checked "true"
-already_checked:
-FunctionEnd
 
 Function EnableTLS12
     StrCmp $g_TLS12_Enabled "true" already_enabled
@@ -382,7 +352,8 @@ Section "OBS Studio" section_download_obs_studio
 
     SetOutPath $INSTDIR
 
-    Call LockedListShow
+    Call ResolveSELiveLayout
+    Call RequireSELiveFilesUnlocked
     Call DownloadAndInstallOBS
 SectionEnd
 
@@ -699,12 +670,12 @@ Section "${PRODUCT_SHORT_NAME} Add-On" section_install_streamelements
         Call AbortByLocalError
     ${EndIf}
 
+    Call RequireSELiveFilesUnlocked
+
     Call InstallMSRedist64
     Call InstallMSRedist32
 
     SetOutPath "$INSTDIR"
-
-    Call LockedListShow
 
     #########################################################################
     # Environment
