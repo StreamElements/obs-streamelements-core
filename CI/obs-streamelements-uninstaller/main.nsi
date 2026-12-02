@@ -5,7 +5,6 @@ RequestExecutionLevel admin
 
 !include "science.nsh"
 !include "..\selive-windows-layout.nsh"
-!include "..\selive-windows-locks.nsh"
 
 # Installer file name
 OutFile "obs-streamelements-uninstaller.exe"
@@ -106,8 +105,44 @@ ReserveFile "resources\MicrosoftEasyFix51044.msi"
     ; Language, must be located after MUI_PAGE_XXX macros above
     !insertmacro MUI_LANGUAGE "English"
 
+    Var /GLOBAL g_Locked_Files_Checked
+
 Function onGUIInit
     ;-- Aero::Apply /NOBRANDING ""
+FunctionEnd
+
+Function LockedListShow
+    StrCmp $g_Locked_Files_Checked "true" already_checked
+
+    DetailPrint "Checking for locked files..."
+    SetPluginUnload alwaysoff
+    !insertmacro SEAddLockPattern "$INSTDIR\bin" "*.exe"
+    !insertmacro SEAddLockPattern "$INSTDIR\bin" "*.dll"
+    !insertmacro SEAddLockPattern "$INSTDIR\obs-plugins" "*.exe"
+    !insertmacro SEAddLockPattern "$INSTDIR\obs-plugins" "*.dll"
+    !insertmacro SEAddLockPattern "$INSTDIR\data" "*.exe"
+    !insertmacro SEAddLockPattern "$INSTDIR\data" "*.dll"
+    !insertmacro SEAddLockPattern "$INSTDIR\bin\64bit" "*obs64.exe"
+    !insertmacro SEAddLockPattern "$INSTDIR\obs-plugins\64bit" "*obs-streamelements*.dll"
+    !insertmacro SEAddLockPattern "$g_pluginDir" "*.dll"
+    !insertmacro SEAddLockPattern "$g_pluginDir" "*.exe"
+    !insertmacro SEAddLockPattern "$g_legacyBin" "*.dll"
+    !insertmacro SEAddLockPattern "$g_legacyBin" "*sentry-crash.exe"
+    NSISLockDetector::SetMode "restartmanager"
+    NSISLockDetector::Dialog
+    ;LockedList::AddFolder $INSTDIR\bin
+    ;LockedList::AddFolder $INSTDIR\obs-plugins
+    ;LockedList::Dialog /autonext /autoclose "" "" "" "Close All"
+    Pop $R0
+    StrCmp "$R0" "OK" programs_ok programs_error
+
+programs_error:
+    Push "User refused to close running OBS components"
+    Call AbortByLocalError
+
+programs_ok:
+    StrCpy $g_Locked_Files_Checked "true"
+already_checked:
 FunctionEnd
 
 Section "section_main" section_main
@@ -126,7 +161,7 @@ Section "section_main" section_main
     DetailPrint "${MSG_DETAILS1}"
     DetailPrint "${MSG_DETAILS2}"
 
-    Call RequireSELiveFilesUnlocked
+    Call LockedListShow
 
     IfFileExists "$g_pluginDir" 0 remove_legacy
     ${If} $g_portable == "0"

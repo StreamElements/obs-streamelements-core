@@ -46,6 +46,16 @@ done:
     Pop $0
 FunctionEnd
 
+; NSISLockDetector enumerates the parent directory even for exact filenames.
+; A missing parent throws std::filesystem::filesystem_error out of Dialog.
+; NSIS's directory test also recognizes existing empty directories.
+; In restartmanager mode the plug-in compares the mask to the full file
+; path, so even filename-specific masks must start with '*'.
+!macro SEAddLockPattern directory pattern
+    IfFileExists "${directory}\*.*" 0 +2
+        NSISLockDetector::AddWildcardPattern "${directory}\${pattern}"
+!macroend
+
 ; Reject reparse points and user-owned directories under ProgramData.
 ; $0 is the directory to verify; leaves the NSIS error flag as the result.
 Function CheckSELiveSharedDirectory
