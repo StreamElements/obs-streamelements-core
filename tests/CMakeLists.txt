@@ -97,6 +97,9 @@ se_add_test(test_session_signature_no_entropy
   "${REPO_ROOT}/streamelements/SEUtils/SECryptoUtils.cpp"
 )
 
+# The file reader used by the local HTTP server needs no OBS or Qt.
+se_add_test(test_local_file_reader test_local_file_reader.cpp)
+
 # --- Behavioural test: the StreamElements overlay URL scheme --------------
 #
 # One regex and one concatenation, so nothing but the production .cpp is

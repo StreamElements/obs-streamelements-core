@@ -1,7 +1,7 @@
 # Enforced invariants
 
 `tests/test_source_invariants.cpp` opens the production sources and asserts
-that a fixed pattern is absent — or that a required one is present. **91
+that a fixed pattern is absent — or that a required one is present. **92
 checks** run from its `main()`. They exist because this plug-in's worst bugs
 are not type errors: they are a lock held one line too long, a strong pointer
 where a weak one belonged, an `#ifdef` that silently stopped meaning anything.
@@ -66,6 +66,7 @@ clang-format joining it onto one.
 | `check_the_config_is_closed_before_the_queue_is_drained` | both orders look harmless and one of them loses the user's layout |
 | `check_the_dispatch_gate_opens_before_the_first_browser_widget` | `ready` is set above the block that creates widgets, so a page can never find it false |
 | `check_message_bus_drains_http_workers_before_member_teardown` | listener HTTP servers are cleared in the message-bus destructor body, joining workers before their waiting-request map, mutex and dispatcher are destroyed (CORE-4732) |
+| `check_optional_assets_use_utf8_and_the_ui_thread` | the optional import directory uses a nonthrowing UTF-8 path check; remote icons copy downloaded bytes and decode on the current Qt request |
 
 ### The host API
 

@@ -1,5 +1,52 @@
 #include "SEExternalSceneDataProviderSlobsClient.hpp"
+
+#include <algorithm>
 #include <filesystem>
+#include <system_error>
+#include <utility>
+#include <util/bmem.h>
+#include <util/platform.h>
+
+SEExternalSceneDataProviderSlobsClient::SEExternalSceneDataProviderSlobsClient(
+	std::string providerId,
+	std::shared_ptr<SELocalFilesystemHttpServer> httpServer)
+	: SEExternalSceneDataProvider(providerId, "Streamlabs OBS", httpServer)
+{
+	// libobs returns UTF-8. The allocated form avoids truncating it in a
+	// fixed-size byte buffer.
+	const std::unique_ptr<char, decltype(&bfree)> configPath(
+		os_get_config_path_ptr("slobs-client/SceneCollections"),
+		&bfree);
+	if (!configPath || !*configPath)
+		return;
+
+	std::string path(configPath.get());
+#ifdef _WIN32
+	std::replace(path.begin(), path.end(), '\\', '/');
+#endif
+
+	std::error_code ec;
+	try {
+		const auto directory = std::filesystem::u8path(path);
+#ifdef _WIN32
+		// If resolving AppData failed, libobs can return just the
+		// suffix rooted at the current drive.
+		if (!directory.is_absolute())
+			return;
+#endif
+		if (std::filesystem::is_directory(directory, ec)) {
+			m_basePath = std::move(path);
+			return;
+		}
+	} catch (const std::system_error &error) {
+		// Conversion can fail before the nonthrowing status call.
+		ec = error.code();
+	}
+
+	blog(LOG_INFO,
+	     "obs-streamelements-core: SEExternalSceneDataProviderSlobsClient: directory unavailable: %s (%s)",
+	     path.c_str(), ec ? ec.message().c_str() : "not a directory");
+}
 
 bool SEExternalSceneDataProviderSlobsClient::GetSceneCollections(
 	std::vector<scene_collection_t>& result)

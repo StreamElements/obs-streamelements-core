@@ -8235,6 +8235,39 @@ static void check_selive_initializes_once_across_windows_layouts()
 	      "CORE-2972: pass the actual OBS target and portable mode through /D= without tokenizing a path with spaces");
 }
 
+static void check_optional_assets_use_utf8_and_the_ui_thread()
+{
+	const auto importer = strip_line_comments(slurp(
+		"streamelements/SEExternalSceneDataProviderSlobsClient.cpp"));
+	const auto constructor = function_body(
+		importer,
+		"SEExternalSceneDataProviderSlobsClient::SEExternalSceneDataProviderSlobsClient(");
+	check(constructor.find("os_get_config_path_ptr(") !=
+			      std::string::npos &&
+		      constructor.find("std::filesystem::u8path(path)") !=
+			      std::string::npos &&
+		      constructor.find(
+			      "std::filesystem::is_directory(directory, ec)") !=
+			      std::string::npos &&
+		      constructor.find("catch (const std::system_error") !=
+			      std::string::npos,
+	      "SELIVE-2TA: an unavailable Streamlabs directory must not throw during startup");
+
+	const auto icons = strip_line_comments(
+		slurp("streamelements/SERemoteIconLoader.cpp"));
+	const auto http = icons.find("m_task = HttpGetAsync(");
+	const auto copy = icons.find("QByteArray bytes(", http);
+	const auto post = icons.find("QtPostTask(ForRequest(", copy);
+	const auto pixmap = icons.find("QPixmap pixmap;", http);
+	check(http < copy && copy < post && post < pixmap &&
+		      pixmap != std::string::npos &&
+		      icons.find("QByteArray::fromRawData") ==
+			      std::string::npos &&
+		      icons.find("state->m_generation == generation") !=
+			      std::string::npos,
+	      "SELIVE-2TW: own the response bytes and decode only on the current Qt request");
+}
+
 static void check_svg_shader_is_checked_before_source_creation()
 {
 	const auto catalog = strip_line_comments(
@@ -8382,6 +8415,7 @@ int main()
 	check_no_video_output_handle_is_cached();
 	check_the_obs_version_pins_stay_consistent();
 	check_no_output_starts_without_a_usable_frame_rate();
+	check_optional_assets_use_utf8_and_the_ui_thread();
 	check_only_the_hotkey_manager_registers_hotkeys();
 	check_hotkey_registrations_do_not_outlive_their_registrar();
 	check_message_bus_drains_http_workers_before_member_teardown();

@@ -59,6 +59,15 @@ are the incident-shaped ones:
 A test fake that drops those branches encodes a weaker contract than
 production has, which is why the suite's stand-in mirrors all three.
 
+Remote icons follow that boundary too. `SERemoteIconLoader` copies the
+download bytes before the HTTP callback returns, then decodes and caches
+the icon on the Qt thread. Cache hits also stay on that thread because a
+`QCache` lookup changes its recency list. Queued work holds weak request
+state and checks the request generation under its mutex, so cancellation,
+replacement and destruction prevent older results from reaching the UI.
+The loader member cancels on destruction, before its widget's
+`QObject::destroyed` signal.
+
 ## Event pumping
 
 Pumping the Qt event queue is how re-entrancy gets in, and the plug-in used to

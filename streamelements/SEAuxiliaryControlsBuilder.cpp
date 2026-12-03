@@ -24,8 +24,6 @@ public:
 			  [this](const QIcon &m_icon) { setIcon(m_icon); },
 			  iconUrl, defaultPixmap, false))
 	{
-		QObject::connect(this, &QObject::destroyed,
-				 [this]() { loader->Cancel(); });
 	}
 
 private:
@@ -39,8 +37,6 @@ public:
 			  [this](const QIcon &m_icon) { setIcon(m_icon); },
 			  iconUrl, defaultPixmap, false))
 	{
-		QObject::connect(this, &QObject::destroyed,
-				 [this]() { loader->Cancel(); });
 	}
 
 private:
@@ -60,11 +56,6 @@ public:
 		setStyleSheet("background: none; padding: 0;");
 
 		setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Minimum);
-
-		CefRefPtr<SERemoteIconLoader> loaderCopy = loader;
-
-		QObject::connect(this, &QObject::destroyed,
-				 [loaderCopy]() { loaderCopy->Cancel(); });
 	}
 
 	virtual QSize minimumSizeHint() const override { return sizeHint(); }
