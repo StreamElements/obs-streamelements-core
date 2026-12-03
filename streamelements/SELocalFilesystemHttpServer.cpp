@@ -1,17 +1,12 @@
-#include "SELocalFilesystemHttpServer.hpp" 
+#include "SELocalFilesystemHttpServer.hpp"
+#include "SELocalFileReader.hpp"
 #include "SEUtils.hpp"
 
 #include <obs.h>
 #include <QUrl>
 #include <QUrlQuery>
 
-#include <algorithm>
 #include <regex>
-
-static size_t LocalReadFile(void *buffer, size_t len, FILE *wf)
-{
-	return fread(buffer, 1, len, wf);
-}
 
 SELocalFilesystemHttpServer::
 SELocalFilesystemHttpServer() {
@@ -62,14 +57,9 @@ SELocalFilesystemHttpServer() {
 			"SELocalFilesystemHttpServer: serving file from path: %s",
 			path.c_str());
 
-		#ifdef _WIN32
-		std::wstring wpath = utf8_to_wstring(path);
-		int handle = _wopen(wpath.c_str(), O_BINARY | O_RDONLY);
-		#else
-		int handle = ::open(path.c_str(), O_RDONLY);
-		#endif
-
-		if (handle < 0) {
+		std::shared_ptr<SELocalFileReader> file =
+			SELocalFileReader::Open(std::filesystem::u8path(path));
+		if (!file) {
 			blog(LOG_WARNING,
 				"SELocalFilesystemHttpServer: file not found: %s",
 				path.c_str());
@@ -83,35 +73,23 @@ SELocalFilesystemHttpServer() {
 			return;
 		}
 
-		int buflen = 32768;
-		char *buffer = new char[buflen];
+		if (file->Size() == 0) {
+			res.set_content("", "application/octet-stream");
+		} else {
+			res.set_content_provider(
+				file->Size(), "application/octet-stream",
+				[file](size_t offset, size_t length,
+				       httplib::DataSink &sink) {
+					SELocalFileReader::Buffer buffer;
+					const auto count = file->ReadChunk(
+						offset, length, buffer);
+					if (count == 0)
+						return false;
 
-		httplib::ContentProvider content_provider =
-			[handle,buffer,buflen](size_t offset, size_t length,
-				httplib::DataSink &sink)
-		{
-			UNUSED_PARAMETER(offset);
-			
-			int req_read = std::min(buflen, (int)length);
-			int bytes_read = read(handle, buffer, req_read);
-
-			if (bytes_read > 0) {
-				sink.write(buffer, bytes_read);
-			} else {
-				sink.done();
-			}
-
-			return true;
-		};
-
-		res.set_content_provider(
-			os_get_file_size(path.c_str()),
-			"application/octet-stream",
-			content_provider,
-			[handle,buffer]() -> void {
-				delete[] buffer;
-				::close(handle);
-			});
+					sink.write(buffer, count);
+					return true;
+				});
+		}
 
 		res.status = 200;
 		res.reason = "OK";

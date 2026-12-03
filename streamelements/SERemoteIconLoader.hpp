@@ -1,6 +1,5 @@
 #pragma once
 
-#include "SEUtils.hpp"
 #include <QIcon>
 #include <QPixmap>
 
@@ -12,15 +11,20 @@ public:
 	typedef std::function<void(const QIcon)> setIcon_callback_t;
 
 public:
-	static CefRefPtr<SERemoteIconLoader>
+	// A non-null default pixmap must be supplied on the Qt UI thread.
+	static std::shared_ptr<SERemoteIconLoader>
 	Create(setIcon_callback_t setIcon, const char *url = nullptr,
-	       QPixmap *defaultPixmap = nullptr, bool requireQtPostTaskOnCached = true);
+	       QPixmap *defaultPixmap = nullptr,
+	       bool requireQtPostTaskOnCached = true);
 
 public:
-	SERemoteIconLoader(setIcon_callback_t setIcon,
-				       const char *url, QPixmap *defaultPixmap,
-				       bool requireQtPostTaskOnCached);
+	SERemoteIconLoader(setIcon_callback_t setIcon, const char *url,
+			   QPixmap *defaultPixmap,
+			   bool requireQtPostTaskOnCached);
 	~SERemoteIconLoader();
+
+	SERemoteIconLoader(const SERemoteIconLoader &) = delete;
+	SERemoteIconLoader &operator=(const SERemoteIconLoader &) = delete;
 
 	void LoadUrlInternal(const char *url, bool requireQtPostTaskOnCached);
 
@@ -29,8 +33,6 @@ public:
 	void LoadUrl(const char *url);
 
 private:
-	std::recursive_mutex m_mutex;
-	std::shared_ptr<CancelableTask> m_task = nullptr;
-	setIcon_callback_t m_setIcon;
-	bool m_cancelled = false;
+	struct State;
+	const std::shared_ptr<State> m_state;
 };

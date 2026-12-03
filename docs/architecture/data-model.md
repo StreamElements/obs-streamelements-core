@@ -34,6 +34,12 @@ at the repository root is the include anyone else uses.
     reason ("Must include before `<windows.h>`"). Every file that wants the
     value model gets that too. Recorded rather than fixed.
 
+`SELocalFilesystemHttpServer` checks the session signature before opening a
+file. Its `SELocalFileReader` keeps the same open file for the length and
+the body. Content-provider calls seek to the requested offset and deliver
+at most 32 KiB at a time; a failed seek or short read cancels the response
+instead of retrying at the same offset.
+
 ## Typed getters throw, and a bare `throw` terminates
 
 ```cpp

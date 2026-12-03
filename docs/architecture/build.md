@@ -136,7 +136,7 @@ it — do not bump it by hand.
 
 **New source files must be added by hand** to the explicit
 `obs-streamelements-core_SOURCES` (113 entries) and
-`obs-streamelements-core_HEADERS` (195 entries) lists in `CMakeLists.txt`.
+`obs-streamelements-core_HEADERS` (196 entries) lists in `CMakeLists.txt`.
 There is no globbing. New qrc assets go in **both**
 `streamelements/streamelements.qrc` and the `qt6_add_resources(...)` `FILES`
 list.

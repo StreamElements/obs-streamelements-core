@@ -842,6 +842,7 @@ set(obs-streamelements-core_HEADERS
 	streamelements/SEHttpServerManager.hpp
 	streamelements/SEWebsocketApiServer.hpp
 	streamelements/SELocalFilesystemHttpServer.hpp
+	streamelements/SELocalFileReader.hpp
 	streamelements/ISEVideoComposition.hpp
 	streamelements/SEVideoComposition.hpp
 	streamelements/ISEVideoCompositionManager.hpp
