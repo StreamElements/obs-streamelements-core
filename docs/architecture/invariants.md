@@ -1,7 +1,7 @@
 # Enforced invariants
 
 `tests/test_source_invariants.cpp` opens the production sources and asserts
-that a fixed pattern is absent — or that a required one is present. **90
+that a fixed pattern is absent — or that a required one is present. **91
 checks** run from its `main()`. They exist because this plug-in's worst bugs
 are not type errors: they are a lock held one line too long, a strong pointer
 where a weak one belonged, an `#ifdef` that silently stopped meaning anything.
@@ -80,6 +80,7 @@ clang-format joining it onto one.
 | `check_api_handler_obs_qt_tokens_only_go_down` | a per-family ratchet on obs/Qt tokens in the handler file, floor and ceiling at once |
 | `check_every_stand_in_can_answer_the_handler_that_calls_it` | the test fakes and stubs can actually return what each caller reads — four could not, and all four looked reasonable |
 | `check_c10_no_duplicate_handler_setcurrentprofile` | `setCurrentProfile` appears once; the registry is a `std::map`, so a duplicate silently replaces the first |
+| `check_svg_shader_is_checked_before_source_creation` | source catalogs still instantiate types; only a missing SVG data directory gets a metadata-only entry before the cache and creation paths |
 | `check_c4_no_self_assign_cefclientid` | self-assignment in `batchInvokeSeries` left a field holding uninitialised heap memory, then routed it back to clients as a callback id |
 
 ### The data model
