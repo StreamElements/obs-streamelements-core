@@ -8240,7 +8240,7 @@ static void check_svg_shader_is_checked_before_source_creation()
 	const auto catalog = strip_line_comments(
 		slurp("streamelements/SEUtils/SEObsSourceCatalogUtils.cpp"));
 	const auto guard =
-		function_body(catalog, "bool CanCreateObsSourceType(");
+		function_body(catalog, "CheckSourceCreationAvailability(");
 	check(guard.find("std::strcmp(id, \"svg_source\")") !=
 			      std::string::npos &&
 		      guard.find(
@@ -8255,11 +8255,34 @@ static void check_svg_shader_is_checked_before_source_creation()
 
 	const auto list = function_body(
 		catalog, "static void SerializeAvailableSourceTypes(");
-	const auto verify = list.find("CanCreateObsSourceType(");
+	const auto verify = list.find("CheckSourceCreationAvailability(");
+	const auto missing = list.find("SvgDataDirectoryMissing");
+	const auto fallback = list.find("SerializeSvgSourceMetadata(");
 	const auto cache = list.find("cache.count(");
 	const auto create = list.find("obs_source_create_private(");
-	check(verify < cache && cache < create && create != std::string::npos,
-	      "SELIVE-298: keep instance enumeration, but skip incomplete SVG installs before serving a cached entry or creating a source");
+	check(verify < missing && missing < fallback && fallback < cache &&
+		      cache < create && create != std::string::npos,
+	      "SELIVE-298: keep instance enumeration, but use uncached metadata only when SVG data is missing");
+	const auto directory = function_body(
+		catalog, "static bool SvgDataDirectoryIsMissing(");
+	check(directory.find("std::filesystem::file_type::not_found") !=
+			      std::string::npos &&
+		      directory.find("std::errc::no_such_file_or_directory") !=
+			      std::string::npos,
+	      "SELIVE-298: distinguish a missing SVG data directory from other file errors");
+	const auto metadata =
+		function_body(catalog, "SerializeSvgSourceMetadata(");
+	check(metadata.find("obs_get_source_defaults(") != std::string::npos &&
+		      metadata.find("obs_source_create") == std::string::npos &&
+		      metadata.find("obs_source_properties") ==
+			      std::string::npos,
+	      "SELIVE-298: listing metadata must not create an SVG instance or fetch its properties");
+	const auto canCreate =
+		function_body(catalog, "bool CanCreateObsSourceType(");
+	check(std::regex_search(
+		      canCreate,
+		      std::regex(R"(==\s*SourceCreationAvailability::Ready)")),
+	      "SELIVE-298: the catalog fallback must not enable ordinary SVG creation");
 
 	const auto props =
 		function_body(catalog, "void SerializeObsSourceProperties(");

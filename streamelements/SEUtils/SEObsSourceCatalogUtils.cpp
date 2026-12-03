@@ -18,6 +18,8 @@
 #include <vector>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 
 static inline const char *safe_str(const char *s,
 				   const char *defaultValue = "(NULL)")
@@ -28,28 +30,90 @@ static inline const char *safe_str(const char *s,
 		return s;
 }
 
-bool CanCreateObsSourceType(const char *id)
+enum class SourceCreationAvailability {
+	Ready,
+	SvgDataDirectoryMissing,
+	SvgShaderUnavailable,
+};
+
+static bool SvgDataDirectoryIsMissing(const char *path)
+{
+	try {
+		std::error_code error;
+		const auto status = std::filesystem::status(
+			std::filesystem::u8path(path), error);
+		return status.type() == std::filesystem::file_type::not_found &&
+		       (!error ||
+			error == std::errc::no_such_file_or_directory);
+	} catch (const std::system_error &) {
+		return false;
+	}
+}
+
+static SourceCreationAvailability
+CheckSourceCreationAvailability(const char *id)
 {
 	if (!id || std::strcmp(id, "svg_source") != 0)
-		return true;
+		return SourceCreationAvailability::Ready;
 
 	// svg-source 1.0.0 and 1.1.0 call LoadSvgEffect_() before
 	// Update(settings). They return NULL as a std::string if the shader
 	// read fails. No source setting can skip it (SELIVE-298).
 	const auto *dataDirectory =
 		obs_get_module_data_path(obs_get_module("svg-source"));
+	auto availability = SourceCreationAvailability::SvgShaderUnavailable;
 	if (dataDirectory && *dataDirectory) {
 		const auto path =
 			std::string(dataDirectory) + "/shaders/svg.effect";
 		const std::unique_ptr<char, decltype(&bfree)> shader(
 			os_quick_read_utf8_file(path.c_str()), &bfree);
 		if (shader && *shader)
-			return true;
+			return SourceCreationAvailability::Ready;
+		if (SvgDataDirectoryIsMissing(dataDirectory))
+			availability = SourceCreationAvailability::
+				SvgDataDirectoryMissing;
 	}
 
 	blog(LOG_WARNING,
 	     "obs-streamelements-core: skipping SVG Source creation: shaders/svg.effect unavailable in its loaded module data directory; reinstall the complete SVG Source plug-in");
-	return false;
+	return availability;
+}
+
+bool CanCreateObsSourceType(const char *id)
+{
+	return CheckSourceCreationAvailability(id) ==
+	       SourceCreationAvailability::Ready;
+}
+
+static CefRefPtr<CefDictionaryValue>
+SerializeSvgSourceMetadata(const std::string &id, const char *unversionedId,
+			   uint32_t sourceCaps)
+{
+	auto item = CefDictionaryValue::Create();
+	const auto *name = safe_str(obs_source_get_display_name(id.c_str()));
+
+	item->SetString("id", id);
+	item->SetString("class", id);
+	item->SetString("unversionedClass", unversionedId);
+	item->SetString("name", name);
+	item->SetString("className", name);
+	item->SetBool("isDeprecated",
+		      (sourceCaps & OBS_SOURCE_DEPRECATED) != 0);
+	item->SetBool("hasVideo", (sourceCaps & OBS_SOURCE_VIDEO) != 0);
+	item->SetBool("hasAudio", (sourceCaps & OBS_SOURCE_AUDIO) != 0);
+	item->SetBool("isVideoCaptureDevice", false);
+	item->SetBool("isGameCaptureDevice", false);
+	item->SetBool("isBrowserSource", false);
+	item->SetBool("isSceneSource", false);
+	item->SetBool("isGroupSource", false);
+	item->SetBool("isFilterSource", false);
+	item->SetBool("isInputSource", true);
+	item->SetBool("isTransitionSource", false);
+
+	OBSDataAutoRelease defaults =
+		SETRACE_SCOPEREF(obs_get_source_defaults(id.c_str()));
+	item->SetValue("defaultSettings", SerializeObsData(defaults));
+	return item;
 }
 
 static void SerializeAvailableSourceTypes(
@@ -86,8 +150,24 @@ static void SerializeAvailableSourceTypes(
 		if ((sourceCaps & requireAnyOfOutputFlagsMask) == 0L)
 			return;
 
-		if (!CanCreateObsSourceType(sourceId.c_str()))
+		const auto availability =
+			CheckSourceCreationAvailability(sourceId.c_str());
+		if (availability != SourceCreationAvailability::Ready) {
+			// Only the registered SVG input gets a metadata fallback,
+			// and only when its whole data directory is missing. Do not
+			// cache the fallback: a repaired installation should use
+			// the normal instance path immediately.
+			if (availability == SourceCreationAvailability::
+						    SvgDataDirectoryMissing &&
+			    unversioned_id && !serializeProperties) {
+				list->SetDictionary(list->GetSize(),
+						    SerializeSvgSourceMetadata(
+							    sourceId,
+							    unversioned_id,
+							    sourceCaps));
+			}
 			return;
+		}
 
 		if (cache.count(sourceId)) {
 			// Append dictionary to response list

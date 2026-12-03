@@ -3,10 +3,11 @@
 `window.host`
 
 SE.Live creates temporary instances when listing source types because the
-registered metadata is not sufficient for every plug-in. SVG Source is
-skipped only when its required shader cannot be read from its installed
-data directory. Reinstall the complete SVG Source package to use that type
-again.
+registered metadata is not sufficient for every plug-in. If the loaded
+SVG Source plug-in's entire data directory is missing, SE.Live lists its
+registered metadata instead. If the directory exists but the shader cannot
+be read, it omits SVG Source. In both cases reinstall the complete SVG
+Source package before creating a source or querying its properties.
 
 ## `getAvailableInputSourceTypes(ResultCallback<InputSourceTypeInfo[]>)`
 
