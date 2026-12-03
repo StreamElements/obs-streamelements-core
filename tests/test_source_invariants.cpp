@@ -8235,6 +8235,44 @@ static void check_selive_initializes_once_across_windows_layouts()
 	      "CORE-2972: pass the actual OBS target and portable mode through /D= without tokenizing a path with spaces");
 }
 
+static void check_input_catalog_does_not_create_sources()
+{
+	const auto catalog = strip_line_comments(
+		slurp("streamelements/SEUtils/SEObsSourceCatalogUtils.cpp"));
+	const auto list = function_body(
+		catalog, "static void SerializeAvailableInputCatalog(");
+	check(list.find("obs_enum_input_types2(") != std::string::npos &&
+		      list.find("SerializeObsSourceType(") !=
+			      std::string::npos &&
+		      list.find("OBS_SOURCE_TYPE_SCENE") != std::string::npos &&
+		      list.find("obs_source_create") == std::string::npos &&
+		      list.find("obs_scene_create") == std::string::npos &&
+		      list.find("obs_canvas_") == std::string::npos &&
+		      list.find("SerializeObsSource(") == std::string::npos,
+	      "SELIVE-298: list registered input types and Scene without constructing a test source");
+
+	for (const auto *name : {"SerializeAvailableInputSourceTypes(",
+				 "SerializeAvailableVideoInputSourceTypes(",
+				 "SerializeAvailableAudioInputSourceTypes("}) {
+		const auto caller = function_body(catalog, name);
+		check(caller.find("SerializeAvailableInputCatalog(") !=
+			      std::string::npos,
+		      "SELIVE-298: all available input lists use the metadata-only catalog");
+	}
+
+	const auto data = strip_line_comments(
+		slurp("streamelements/SEUtils/SEObsDataUtils.cpp"));
+	const auto metadata =
+		function_body(data, "void SerializeObsSourceType(");
+	check(metadata.find("obs_get_source_defaults(") != std::string::npos &&
+		      metadata.find("obs_source_create") == std::string::npos &&
+		      metadata.find("obs_get_source_properties") ==
+			      std::string::npos &&
+		      metadata.find("obs_source_properties") ==
+			      std::string::npos,
+	      "SELIVE-298: serialize registered defaults without running source constructors or property callbacks");
+}
+
 int main()
 {
 	check_c2_video_encoder_template_match();
@@ -8319,6 +8357,7 @@ int main()
 	check_the_dispatch_gate_opens_before_the_first_browser_widget();
 	check_the_windows_module_is_packaged_where_the_installer_reads_it();
 	check_selive_initializes_once_across_windows_layouts();
+	check_input_catalog_does_not_create_sources();
 	check_the_diagram_stylesheets_stay_identical();
 	check_no_video_output_handle_is_cached();
 	check_the_obs_version_pins_stay_consistent();

@@ -12,6 +12,7 @@
 #include <util/platform.h>
 
 #include <map>
+#include <mutex>
 #include <shared_mutex>
 #include <string>
 #include <vector>
@@ -26,151 +27,85 @@ static inline const char *safe_str(const char *s,
 		return s;
 }
 
-static void SerializeAvailableSourceTypes(
-	CefRefPtr<CefValue> &output, uint32_t requireAnyOfOutputFlagsMask,
-	std::vector<obs_source_type> requiredSourceTypes,
-	bool serializeProperties)
+static bool MatchesAvailableSourceType(const char *id, uint32_t requestedFlags)
+{
+	const auto flags = obs_get_source_output_flags(id);
+	return (flags & OBS_SOURCE_CAP_DISABLED) == 0 &&
+	       (flags & requestedFlags) != 0;
+}
+
+static void SerializeAvailableInputCatalog(CefRefPtr<CefValue> &output,
+					   uint32_t requestedFlags)
+{
+	auto list = CefListValue::Create();
+
+	// A catalog entry is a registered type, not a probe instance. In
+	// particular, svg-source's create callback tries to read its shader and
+	// can crash when the installation has missing data (SELIVE-298).
+	const char *id;
+	const char *unversionedId;
+	for (size_t idx = 0; obs_enum_input_types2(idx, &id, &unversionedId);
+	     ++idx) {
+		if (!MatchesAvailableSourceType(id, requestedFlags))
+			continue;
+
+		auto item = CefDictionaryValue::Create();
+		SerializeObsSourceType(id, unversionedId, OBS_SOURCE_TYPE_INPUT,
+				       item);
+		list->SetDictionary(list->GetSize(), item);
+	}
+
+	// A Scene is insertable in a video catalog but not enumerated as an
+	// input type. Keep the existing video-initialized requirement.
+	obs_video_info video;
+	if ((requestedFlags & OBS_SOURCE_VIDEO) && obs_get_video_info(&video) &&
+	    MatchesAvailableSourceType("scene", requestedFlags)) {
+		auto item = CefDictionaryValue::Create();
+		SerializeObsSourceType("scene", "scene", OBS_SOURCE_TYPE_SCENE,
+				       item);
+		list->SetDictionary(list->GetSize(), item);
+	}
+
+	output->SetList(list);
+}
+
+static void SerializeAvailableFilterCatalog(CefRefPtr<CefValue> &output,
+					    uint32_t requestedFlags)
 {
 	static std::shared_mutex mutex;
 	static std::map<std::string, CefRefPtr<CefDictionaryValue>> cache;
 
 	std::unique_lock guard(mutex);
+	auto list = CefListValue::Create();
+	const char *id;
+	for (size_t idx = 0; obs_enum_filter_types(idx, &id); ++idx) {
+		if (!MatchesAvailableSourceType(id, requestedFlags))
+			continue;
 
-	std::map<std::string, bool> existingSourceIds;
-
-	// Response codec collection (array)
-	CefRefPtr<CefListValue> list = CefListValue::Create();
-
-	// Response codec collection is our root object
-	output->SetList(list);
-
-	auto add = [&](std::string sourceId, const char *unversioned_id,
-		       obs_canvas_t *canvas) -> void {
-		existingSourceIds[sourceId] = true;
-
-		// Get source caps
-		uint32_t sourceCaps =
-			obs_get_source_output_flags(sourceId.c_str());
-
-		// Check if the source is disabled, if so - skip it
-		if ((sourceCaps & OBS_SOURCE_CAP_DISABLED) != 0)
-			return;
-
-		// If source has video / audio / any of the required caps
-		if ((sourceCaps & requireAnyOfOutputFlagsMask) == 0L)
-			return;
-
-		if (cache.count(sourceId)) {
-			// Append dictionary to response list
-			list->SetDictionary(list->GetSize(), cache[sourceId]);
-
-			return;
+		const auto cached = cache.find(id);
+		if (cached != cache.end()) {
+			list->SetDictionary(list->GetSize(), cached->second);
+			continue;
 		}
 
-		OBSSourceAutoRelease source = nullptr;
-
-		if (canvas && sourceId == "scene") {
-			obs_scene_t *scene =
-				SETRACE_NOREF(obs_canvas_scene_create(
-					canvas,
-					CreateGloballyUniqueIdString().c_str()));
-
-			source = SETRACE_SCOPEREF(obs_scene_get_source(scene));
-		} else {
-			// We need all of this create-release dance since some 3rd party sources do not support obs_get_source_properties :(
-			OBSDataAutoRelease settings =
-				SETRACE_SCOPEREF(obs_data_create());
-
-			source = SETRACE_SCOPEREF(obs_source_create_private(
-				sourceId.c_str(),
-				CreateGloballyUniqueIdString().c_str(),
+		// OBS's filter enumeration does not expose unversioned IDs.
+		// Keep the existing filter catalog path separate from inputs.
+		OBSDataAutoRelease settings =
+			SETRACE_SCOPEREF(obs_data_create());
+		OBSSourceAutoRelease filter =
+			SETRACE_SCOPEREF(obs_source_create_private(
+				id, CreateGloballyUniqueIdString().c_str(),
 				settings));
-		}
+		if (!filter ||
+		    obs_source_get_type(filter) != OBS_SOURCE_TYPE_FILTER)
+			continue;
 
-		if (!source)
-			return;
-
-		obs_source_type sourceType = obs_source_get_type(source);
-
-		if (!unversioned_id) {
-			unversioned_id = obs_source_get_unversioned_id(source);
-		}
-
-		bool hasRequiredType = false;
-
-		for (auto requiredType : requiredSourceTypes) {
-			if (requiredType == sourceType) {
-				hasRequiredType = true;
-
-				break;
-			}
-		}
-
-		if (!hasRequiredType)
-			return;
-
-		// Create source response dictionary
-		CefRefPtr<CefDictionaryValue> dic =
-			CefDictionaryValue::Create();
-
-		SerializeObsSource(source, dic, false, serializeProperties);
-
-		// Append dictionary to response list
-		list->SetDictionary(list->GetSize(), dic);
-
-		// Add to cache for reuse
-		cache[sourceId] = dic;
-	};
-
-	// Iterate over all required source types
-	for (auto requiredType : requiredSourceTypes) {
-		if (requiredType == OBS_SOURCE_TYPE_SCENE &&
-		    (requireAnyOfOutputFlagsMask & OBS_SOURCE_VIDEO) ==
-			    OBS_SOURCE_VIDEO) {
-
-			obs_video_info ovi;
-
-			if (obs_get_video_info(&ovi)) {
-				OBSCanvasAutoRelease canvas = SETRACE_SCOPEREF(
-					obs_canvas_create_private(
-						CreateGloballyUniqueIdString()
-							.c_str(),
-						&ovi, PROGRAM | EPHEMERAL));
-
-				add("scene", "scene", canvas);
-			}
-
-			break;
-		}
-
-		// Iterate over all required source type
-		for (size_t idx = 0;; ++idx) {
-			// Filled by obs_enum_input_types() call below
-			const char *sourceId;
-
-			if (requiredType == OBS_SOURCE_TYPE_INPUT) {
-				const char *unversioned_id;
-
-				if (!obs_enum_input_types2(idx, &sourceId,
-							   &unversioned_id))
-					break;
-
-				add(sourceId, unversioned_id, nullptr);
-			} else if (requiredType == OBS_SOURCE_TYPE_FILTER) {
-				if (!obs_enum_filter_types(idx, &sourceId))
-					break;
-
-				add(sourceId, nullptr, nullptr);
-			} else if (requiredType == OBS_SOURCE_TYPE_TRANSITION) {
-				if (!obs_enum_transition_types(idx, &sourceId))
-					break;
-
-				add(sourceId, nullptr, nullptr);
-			} else {
-				break;
-			}
-		}
+		auto item = CefDictionaryValue::Create();
+		SerializeObsSource(filter, item, false, false);
+		list->SetDictionary(list->GetSize(), item);
+		cache[id] = item;
 	}
+	output->SetList(list);
 }
 
 static void SerializeExistingSources(
@@ -269,46 +204,34 @@ static void SerializeExistingSources(
 
 void SerializeAvailableInputSourceTypes(CefRefPtr<CefValue> &output)
 {
-	SerializeAvailableSourceTypes(output,
-				      OBS_SOURCE_VIDEO | OBS_SOURCE_AUDIO,
-				      {OBS_SOURCE_TYPE_INPUT,
-				       OBS_SOURCE_TYPE_SCENE},
-				      false);
+	SerializeAvailableInputCatalog(output,
+				       OBS_SOURCE_VIDEO | OBS_SOURCE_AUDIO);
 }
 
 void SerializeAvailableVideoInputSourceTypes(CefRefPtr<CefValue> &output)
 {
-	SerializeAvailableSourceTypes(output, OBS_SOURCE_VIDEO,
-				      {OBS_SOURCE_TYPE_INPUT,
-				       OBS_SOURCE_TYPE_SCENE},
-				      false);
+	SerializeAvailableInputCatalog(output, OBS_SOURCE_VIDEO);
 }
 
 void SerializeAvailableAudioInputSourceTypes(CefRefPtr<CefValue> &output)
 {
-	SerializeAvailableSourceTypes(output, OBS_SOURCE_AUDIO,
-				      {OBS_SOURCE_TYPE_INPUT,
-				       OBS_SOURCE_TYPE_SCENE},
-				      false);
+	SerializeAvailableInputCatalog(output, OBS_SOURCE_AUDIO);
 }
 
 void SerializeAvailableFilterSourceTypes(CefRefPtr<CefValue> &output)
 {
-	SerializeAvailableSourceTypes(output,
-				      OBS_SOURCE_VIDEO | OBS_SOURCE_AUDIO,
-				      {OBS_SOURCE_TYPE_FILTER}, false);
+	SerializeAvailableFilterCatalog(output,
+					OBS_SOURCE_VIDEO | OBS_SOURCE_AUDIO);
 }
 
 void SerializeAvailableVideoFilterSourceTypes(CefRefPtr<CefValue> &output)
 {
-	SerializeAvailableSourceTypes(output, OBS_SOURCE_VIDEO,
-				      {OBS_SOURCE_TYPE_FILTER}, false);
+	SerializeAvailableFilterCatalog(output, OBS_SOURCE_VIDEO);
 }
 
 void SerializeAvailableAudioFilterSourceTypes(CefRefPtr<CefValue> &output)
 {
-	SerializeAvailableSourceTypes(output, OBS_SOURCE_AUDIO,
-				      {OBS_SOURCE_TYPE_FILTER}, false);
+	SerializeAvailableFilterCatalog(output, OBS_SOURCE_AUDIO);
 }
 
 void SerializeExistingInputSources(CefRefPtr<CefValue> &output)

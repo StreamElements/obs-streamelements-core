@@ -166,39 +166,22 @@ CefRefPtr<CefListValue> SerializeObsSourceFilters(obs_source_t *source,
 
 	return context.items;
 }
-void SerializeObsSource(obs_source_t *source, CefRefPtr<CefDictionaryValue> dic,
-			bool isExistingSource, bool serializeProperties)
+void SerializeObsSourceType(const char *id, const char *unversionedId,
+			    obs_source_type sourceType,
+			    CefRefPtr<CefDictionaryValue> dic)
 {
-	if (!source)
-		return;
-
-	if (!dic.get())
-		return;
-
-	obs_source_type sourceType = obs_source_get_type(source);
-	std::string sourceId = safe_str(obs_source_get_id(source));
-	std::string unversioned_id =
-		safe_str(obs_source_get_unversioned_id(source));
-
-	uint32_t sourceCaps = obs_get_source_output_flags(sourceId.c_str());
+	const std::string sourceId = safe_str(id);
+	const std::string className =
+		safe_str(obs_source_get_display_name(sourceId.c_str()));
+	const auto sourceCaps = obs_get_source_output_flags(sourceId.c_str());
 
 	// Set codec dictionary properties
 	dic->SetString("class", sourceId);
-
-	dic->SetString("unversionedClass", unversioned_id);
+	dic->SetString("unversionedClass", safe_str(unversionedId));
 	dic->SetBool("isDeprecated", (sourceCaps & OBS_SOURCE_DEPRECATED) != 0);
-
-	if (isExistingSource) {
-		dic->SetString("id", GetIdFromPointer(source));
-		dic->SetString("name", safe_str(obs_source_get_name(source)));
-	} else {
-		dic->SetString("id", sourceId);
-		dic->SetString("name", safe_str(obs_source_get_display_name(
-					       sourceId.c_str())));
-	}
-
-	dic->SetString("className",
-		       safe_str(obs_source_get_display_name(sourceId.c_str())));
+	dic->SetString("id", sourceId);
+	dic->SetString("name", className);
+	dic->SetString("className", className);
 
 	dic->SetBool("hasVideo",
 		     (sourceCaps & OBS_SOURCE_VIDEO) == OBS_SOURCE_VIDEO);
@@ -215,9 +198,8 @@ void SerializeObsSource(obs_source_t *source, CefRefPtr<CefDictionaryValue> dic,
 	// Compare sourceId to known browser source
 	dic->SetBool("isBrowserSource", sourceId == "browser_source");
 
-	dic->SetBool("isSceneSource", obs_source_is_scene(source));
-
-	dic->SetBool("isGroupSource", obs_source_is_group(source));
+	dic->SetBool("isGroupSource",
+		     obs_source_type_is_group(sourceId.c_str()));
 
 	dic->SetBool("isFilterSource", sourceType == OBS_SOURCE_TYPE_FILTER);
 	dic->SetBool("isInputSource", sourceType == OBS_SOURCE_TYPE_INPUT);
@@ -225,17 +207,31 @@ void SerializeObsSource(obs_source_t *source, CefRefPtr<CefDictionaryValue> dic,
 		     sourceType == OBS_SOURCE_TYPE_TRANSITION);
 	dic->SetBool("isSceneSource", sourceType == OBS_SOURCE_TYPE_SCENE);
 
-	OBSDataAutoRelease settings =
-		SETRACE_SCOPEREF(obs_source_get_settings(source));
-
-	if (isExistingSource) {
-		dic->SetValue("settings", SerializeObsData(settings));
-	}
-
 	OBSDataAutoRelease defaultSettings =
 		SETRACE_SCOPEREF(obs_get_source_defaults(sourceId.c_str()));
 
 	dic->SetValue("defaultSettings", SerializeObsData(defaultSettings));
+}
+
+void SerializeObsSource(obs_source_t *source, CefRefPtr<CefDictionaryValue> dic,
+			bool isExistingSource, bool serializeProperties)
+{
+	if (!source || !dic)
+		return;
+
+	const auto sourceType = obs_source_get_type(source);
+	SerializeObsSourceType(obs_source_get_id(source),
+			       obs_source_get_unversioned_id(source),
+			       sourceType, dic);
+
+	OBSDataAutoRelease settings =
+		SETRACE_SCOPEREF(obs_source_get_settings(source));
+
+	if (isExistingSource) {
+		dic->SetString("id", GetIdFromPointer(source));
+		dic->SetString("name", safe_str(obs_source_get_name(source)));
+		dic->SetValue("settings", SerializeObsData(settings));
+	}
 
 	if (serializeProperties) {
 		auto properties = SETRACE_ADDREF(obs_source_properties(source));

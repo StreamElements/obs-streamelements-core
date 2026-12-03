@@ -2,6 +2,12 @@
 
 `window.host`
 
+The available-input methods below list registered types and their defaults
+without creating sources. A listed type may still fail when actually
+created, for example if a third-party plug-in is missing files. Use
+`getInputSourceProperties` when you need properties for particular settings;
+unlike the listing calls, it creates a source.
+
 ## `getAvailableInputSourceTypes(ResultCallback<InputSourceTypeInfo[]>)`
 
 Available since API version 1.2
