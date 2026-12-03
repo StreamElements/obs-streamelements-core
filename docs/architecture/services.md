@@ -217,13 +217,15 @@ config, paths, system info, HTTP, logging, obs data, obs scenes, obs
 encoders, the obs source catalog, overlay URLs, docks, re-entrancy, app
 environment, cancelable tasks, and the lazy encoder provider.
 
-The available-input catalog in `SEObsSourceCatalogUtils` reads registered
-input IDs, flags, names and defaults. Scene entries also use metadata, after
-video is initialized. Catalog reads must not construct test sources: listing
-types used to invoke a third-party SVG constructor and could stop OBS
-(SELIVE-298). The explicit properties request still constructs a private
-instance, and the separate available-filter catalog still uses instances
-to obtain unversioned IDs.
+The available-source catalog in `SEObsSourceCatalogUtils` intentionally
+creates source instances; registered OBS metadata is not sufficient for
+every plug-in. `CanCreateObsSourceType` is an exception only for
+`svg_source`: it reads `shaders/svg.effect` at the loaded SVG module's
+data path before allowing creation. The SVG constructor reads that file
+before applying any settings, and a failed read can abort OBS
+(SELIVE-298). The catalog also checks before reusing a cached entry so it
+does not offer an SVG type whose assets have since disappeared. This
+guard covers SE.Live creation calls, not OBS's own source loader.
 
 The split exists for testability: roughly half of what used to be one
 4,784-line translation unit is pure, and was unreachable from a test purely

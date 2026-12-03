@@ -8235,42 +8235,39 @@ static void check_selive_initializes_once_across_windows_layouts()
 	      "CORE-2972: pass the actual OBS target and portable mode through /D= without tokenizing a path with spaces");
 }
 
-static void check_input_catalog_does_not_create_sources()
+static void check_svg_shader_is_checked_before_source_creation()
 {
 	const auto catalog = strip_line_comments(
 		slurp("streamelements/SEUtils/SEObsSourceCatalogUtils.cpp"));
+	const auto guard =
+		function_body(catalog, "bool CanCreateObsSourceType(");
+	check(guard.find("std::strcmp(id, \"svg_source\")") !=
+			      std::string::npos &&
+		      guard.find(
+			      "obs_get_module_data_path(obs_get_module(\"svg-source\"))") !=
+			      std::string::npos &&
+		      guard.find("\"/shaders/svg.effect\"") !=
+			      std::string::npos &&
+		      guard.find("os_quick_read_utf8_file(") !=
+			      std::string::npos &&
+		      guard.find("if (shader && *shader)") != std::string::npos,
+	      "SELIVE-298: check the SVG shader at the loaded module's data path");
+
 	const auto list = function_body(
-		catalog, "static void SerializeAvailableInputCatalog(");
-	check(list.find("obs_enum_input_types2(") != std::string::npos &&
-		      list.find("SerializeObsSourceType(") !=
-			      std::string::npos &&
-		      list.find("OBS_SOURCE_TYPE_SCENE") != std::string::npos &&
-		      list.find("obs_source_create") == std::string::npos &&
-		      list.find("obs_scene_create") == std::string::npos &&
-		      list.find("obs_canvas_") == std::string::npos &&
-		      list.find("SerializeObsSource(") == std::string::npos,
-	      "SELIVE-298: list registered input types and Scene without constructing a test source");
+		catalog, "static void SerializeAvailableSourceTypes(");
+	const auto verify = list.find("CanCreateObsSourceType(");
+	const auto cache = list.find("cache.count(");
+	const auto create = list.find("obs_source_create_private(");
+	check(verify < cache && cache < create && create != std::string::npos,
+	      "SELIVE-298: keep instance enumeration, but skip incomplete SVG installs before serving a cached entry or creating a source");
 
-	for (const auto *name : {"SerializeAvailableInputSourceTypes(",
-				 "SerializeAvailableVideoInputSourceTypes(",
-				 "SerializeAvailableAudioInputSourceTypes("}) {
-		const auto caller = function_body(catalog, name);
-		check(caller.find("SerializeAvailableInputCatalog(") !=
+	const auto props =
+		function_body(catalog, "void SerializeObsSourceProperties(");
+	check(props.find("CanCreateObsSourceType(") <
+			      props.find("obs_source_create_private(") &&
+		      props.find("obs_source_create_private(") !=
 			      std::string::npos,
-		      "SELIVE-298: all available input lists use the metadata-only catalog");
-	}
-
-	const auto data = strip_line_comments(
-		slurp("streamelements/SEUtils/SEObsDataUtils.cpp"));
-	const auto metadata =
-		function_body(data, "void SerializeObsSourceType(");
-	check(metadata.find("obs_get_source_defaults(") != std::string::npos &&
-		      metadata.find("obs_source_create") == std::string::npos &&
-		      metadata.find("obs_get_source_properties") ==
-			      std::string::npos &&
-		      metadata.find("obs_source_properties") ==
-			      std::string::npos,
-	      "SELIVE-298: serialize registered defaults without running source constructors or property callbacks");
+	      "SELIVE-298: check the shader before explicitly querying SVG properties");
 }
 
 int main()
@@ -8357,7 +8354,7 @@ int main()
 	check_the_dispatch_gate_opens_before_the_first_browser_widget();
 	check_the_windows_module_is_packaged_where_the_installer_reads_it();
 	check_selive_initializes_once_across_windows_layouts();
-	check_input_catalog_does_not_create_sources();
+	check_svg_shader_is_checked_before_source_creation();
 	check_the_diagram_stylesheets_stay_identical();
 	check_no_video_output_handle_is_cached();
 	check_the_obs_version_pins_stay_consistent();

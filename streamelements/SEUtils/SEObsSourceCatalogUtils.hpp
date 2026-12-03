@@ -18,6 +18,10 @@
 
 #include <cef-headers.hpp>
 
+// Check the known SVG Source constructor prerequisite before creating a
+// source from a caller-selected class. All other classes are unchanged.
+bool CanCreateObsSourceType(const char *id);
+
 //
 // What OBS can create. A type is listed when it can produce any of the
 // kinds of output asked for.

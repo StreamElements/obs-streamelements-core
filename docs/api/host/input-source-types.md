@@ -2,11 +2,11 @@
 
 `window.host`
 
-The available-input methods below list registered types and their defaults
-without creating sources. A listed type may still fail when actually
-created, for example if a third-party plug-in is missing files. Use
-`getInputSourceProperties` when you need properties for particular settings;
-unlike the listing calls, it creates a source.
+SE.Live creates temporary instances when listing source types because the
+registered metadata is not sufficient for every plug-in. SVG Source is
+skipped only when its required shader cannot be read from its installed
+data directory. Reinstall the complete SVG Source package to use that type
+again.
 
 ## `getAvailableInputSourceTypes(ResultCallback<InputSourceTypeInfo[]>)`
 
@@ -47,5 +47,8 @@ An input source type may provide **audio** input.
 Get **input** source type’s properties.
 
 This works by creating a source of *InputSourceTypeInfo.class* with *InputSourceTypeInfo.settings* applied to it, and returning an *InputSourceTypeInfo* with *InputSourceTypeInfo.properties* field adjusted to the source settings.
+
+For an incomplete SVG Source installation, this returns `null`. No source
+setting can bypass the shader load in SVG Source's constructor.
 
 **Data structures:** [`InputSourceTypeInfo`](../types/InputSourceTypeInfo.md)

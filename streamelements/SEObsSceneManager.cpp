@@ -2153,6 +2153,9 @@ void SEObsSceneManager::ObsAddSourceInternal(
 
 	if (source == NULL) {
 		// Not reusing an existing source, create a new one
+		if (!CanCreateObsSourceType(sourceId))
+			return;
+
 		source = SETRACE_SCOPEREF(obs_source_create(
 			sourceId, sourceName, NULL, sourceHotkeyData));
 
@@ -3572,7 +3575,7 @@ void SEObsSceneManager::SerializeSourceClassProperties(
 
 	std::string id = d->GetString("class").ToString();
 
-	if (!id.size())
+	if (id.empty() || !CanCreateObsSourceType(id.c_str()))
 		return;
 
 	std::lock_guard<decltype(m_mutex)> guard(m_mutex);

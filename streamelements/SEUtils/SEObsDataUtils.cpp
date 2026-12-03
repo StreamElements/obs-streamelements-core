@@ -1,5 +1,6 @@
 #include "SEObsDataUtils.hpp"
 
+#include "SEObsSourceCatalogUtils.hpp"
 #include "SEStringUtils.hpp"
 
 #include "../SETrace.hpp"
@@ -53,6 +54,9 @@ bool DeserializeObsSourceFilters(obs_source_t *source,
 			return false;
 
 		std::string sourceType = d->GetString("class");
+		if (!CanCreateObsSourceType(sourceType.c_str()))
+			return false;
+
 		std::string sourceName =
 			d->HasKey("name") && d->GetType("name") == VTYPE_STRING
 				? d->GetString("name")
@@ -166,22 +170,39 @@ CefRefPtr<CefListValue> SerializeObsSourceFilters(obs_source_t *source,
 
 	return context.items;
 }
-void SerializeObsSourceType(const char *id, const char *unversionedId,
-			    obs_source_type sourceType,
-			    CefRefPtr<CefDictionaryValue> dic)
+void SerializeObsSource(obs_source_t *source, CefRefPtr<CefDictionaryValue> dic,
+			bool isExistingSource, bool serializeProperties)
 {
-	const std::string sourceId = safe_str(id);
-	const std::string className =
-		safe_str(obs_source_get_display_name(sourceId.c_str()));
-	const auto sourceCaps = obs_get_source_output_flags(sourceId.c_str());
+	if (!source)
+		return;
+
+	if (!dic.get())
+		return;
+
+	obs_source_type sourceType = obs_source_get_type(source);
+	std::string sourceId = safe_str(obs_source_get_id(source));
+	std::string unversioned_id =
+		safe_str(obs_source_get_unversioned_id(source));
+
+	uint32_t sourceCaps = obs_get_source_output_flags(sourceId.c_str());
 
 	// Set codec dictionary properties
 	dic->SetString("class", sourceId);
-	dic->SetString("unversionedClass", safe_str(unversionedId));
+
+	dic->SetString("unversionedClass", unversioned_id);
 	dic->SetBool("isDeprecated", (sourceCaps & OBS_SOURCE_DEPRECATED) != 0);
-	dic->SetString("id", sourceId);
-	dic->SetString("name", className);
-	dic->SetString("className", className);
+
+	if (isExistingSource) {
+		dic->SetString("id", GetIdFromPointer(source));
+		dic->SetString("name", safe_str(obs_source_get_name(source)));
+	} else {
+		dic->SetString("id", sourceId);
+		dic->SetString("name", safe_str(obs_source_get_display_name(
+					       sourceId.c_str())));
+	}
+
+	dic->SetString("className",
+		       safe_str(obs_source_get_display_name(sourceId.c_str())));
 
 	dic->SetBool("hasVideo",
 		     (sourceCaps & OBS_SOURCE_VIDEO) == OBS_SOURCE_VIDEO);
@@ -198,8 +219,9 @@ void SerializeObsSourceType(const char *id, const char *unversionedId,
 	// Compare sourceId to known browser source
 	dic->SetBool("isBrowserSource", sourceId == "browser_source");
 
-	dic->SetBool("isGroupSource",
-		     obs_source_type_is_group(sourceId.c_str()));
+	dic->SetBool("isSceneSource", obs_source_is_scene(source));
+
+	dic->SetBool("isGroupSource", obs_source_is_group(source));
 
 	dic->SetBool("isFilterSource", sourceType == OBS_SOURCE_TYPE_FILTER);
 	dic->SetBool("isInputSource", sourceType == OBS_SOURCE_TYPE_INPUT);
@@ -207,31 +229,17 @@ void SerializeObsSourceType(const char *id, const char *unversionedId,
 		     sourceType == OBS_SOURCE_TYPE_TRANSITION);
 	dic->SetBool("isSceneSource", sourceType == OBS_SOURCE_TYPE_SCENE);
 
-	OBSDataAutoRelease defaultSettings =
-		SETRACE_SCOPEREF(obs_get_source_defaults(sourceId.c_str()));
-
-	dic->SetValue("defaultSettings", SerializeObsData(defaultSettings));
-}
-
-void SerializeObsSource(obs_source_t *source, CefRefPtr<CefDictionaryValue> dic,
-			bool isExistingSource, bool serializeProperties)
-{
-	if (!source || !dic)
-		return;
-
-	const auto sourceType = obs_source_get_type(source);
-	SerializeObsSourceType(obs_source_get_id(source),
-			       obs_source_get_unversioned_id(source),
-			       sourceType, dic);
-
 	OBSDataAutoRelease settings =
 		SETRACE_SCOPEREF(obs_source_get_settings(source));
 
 	if (isExistingSource) {
-		dic->SetString("id", GetIdFromPointer(source));
-		dic->SetString("name", safe_str(obs_source_get_name(source)));
 		dic->SetValue("settings", SerializeObsData(settings));
 	}
+
+	OBSDataAutoRelease defaultSettings =
+		SETRACE_SCOPEREF(obs_get_source_defaults(sourceId.c_str()));
+
+	dic->SetValue("defaultSettings", SerializeObsData(defaultSettings));
 
 	if (serializeProperties) {
 		auto properties = SETRACE_ADDREF(obs_source_properties(source));

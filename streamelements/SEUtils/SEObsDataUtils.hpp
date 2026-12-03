@@ -18,9 +18,6 @@ CefRefPtr<CefListValue> SerializeObsSourceFilters(obs_source_t *source,
 bool DeserializeObsSourceFilters(obs_source_t *source,
 				 CefRefPtr<CefValue> filtersValue);
 
-void SerializeObsSourceType(const char *id, const char *unversionedId,
-			    obs_source_type type,
-			    CefRefPtr<CefDictionaryValue> dic);
 void SerializeObsSource(obs_source_t *source, CefRefPtr<CefDictionaryValue> dic,
 			bool isExistingSource, bool serializeProperties);
 
