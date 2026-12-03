@@ -8268,6 +8268,64 @@ static void check_optional_assets_use_utf8_and_the_ui_thread()
 	      "SELIVE-2TW: own the response bytes and decode only on the current Qt request");
 }
 
+static void check_svg_shader_is_checked_before_source_creation()
+{
+	const auto catalog = strip_line_comments(
+		slurp("streamelements/SEUtils/SEObsSourceCatalogUtils.cpp"));
+	const auto guard =
+		function_body(catalog, "CheckSourceCreationAvailability(");
+	check(guard.find("std::strcmp(id, \"svg_source\")") !=
+			      std::string::npos &&
+		      guard.find(
+			      "obs_get_module_data_path(obs_get_module(\"svg-source\"))") !=
+			      std::string::npos &&
+		      guard.find("\"/shaders/svg.effect\"") !=
+			      std::string::npos &&
+		      guard.find("os_quick_read_utf8_file(") !=
+			      std::string::npos &&
+		      guard.find("if (shader && *shader)") != std::string::npos,
+	      "SELIVE-298: check the SVG shader at the loaded module's data path");
+
+	const auto list = function_body(
+		catalog, "static void SerializeAvailableSourceTypes(");
+	const auto verify = list.find("CheckSourceCreationAvailability(");
+	const auto missing = list.find("SvgDataDirectoryMissing");
+	const auto fallback = list.find("SerializeSvgSourceMetadata(");
+	const auto cache = list.find("cache.count(");
+	const auto create = list.find("obs_source_create_private(");
+	check(verify < missing && missing < fallback && fallback < cache &&
+		      cache < create && create != std::string::npos,
+	      "SELIVE-298: keep instance enumeration, but use uncached metadata only when SVG data is missing");
+	const auto directory = function_body(
+		catalog, "static bool SvgDataDirectoryIsMissing(");
+	check(directory.find("std::filesystem::file_type::not_found") !=
+			      std::string::npos &&
+		      directory.find("std::errc::no_such_file_or_directory") !=
+			      std::string::npos,
+	      "SELIVE-298: distinguish a missing SVG data directory from other file errors");
+	const auto metadata =
+		function_body(catalog, "SerializeSvgSourceMetadata(");
+	check(metadata.find("obs_get_source_defaults(") != std::string::npos &&
+		      metadata.find("obs_source_create") == std::string::npos &&
+		      metadata.find("obs_source_properties") ==
+			      std::string::npos,
+	      "SELIVE-298: listing metadata must not create an SVG instance or fetch its properties");
+	const auto canCreate =
+		function_body(catalog, "bool CanCreateObsSourceType(");
+	check(std::regex_search(
+		      canCreate,
+		      std::regex(R"(==\s*SourceCreationAvailability::Ready)")),
+	      "SELIVE-298: the catalog fallback must not enable ordinary SVG creation");
+
+	const auto props =
+		function_body(catalog, "void SerializeObsSourceProperties(");
+	check(props.find("CanCreateObsSourceType(") <
+			      props.find("obs_source_create_private(") &&
+		      props.find("obs_source_create_private(") !=
+			      std::string::npos,
+	      "SELIVE-298: check the shader before explicitly querying SVG properties");
+}
+
 int main()
 {
 	check_c2_video_encoder_template_match();
@@ -8352,6 +8410,7 @@ int main()
 	check_the_dispatch_gate_opens_before_the_first_browser_widget();
 	check_the_windows_module_is_packaged_where_the_installer_reads_it();
 	check_selive_initializes_once_across_windows_layouts();
+	check_svg_shader_is_checked_before_source_creation();
 	check_the_diagram_stylesheets_stay_identical();
 	check_no_video_output_handle_is_cached();
 	check_the_obs_version_pins_stay_consistent();

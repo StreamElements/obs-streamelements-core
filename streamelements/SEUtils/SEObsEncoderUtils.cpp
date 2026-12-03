@@ -1,6 +1,7 @@
 #include "SEObsEncoderUtils.hpp"
 
 #include "SEObsDataUtils.hpp"
+#include "SEObsSourceCatalogUtils.hpp"
 #include "SEStringUtils.hpp"
 
 #include "../SETrace.hpp"
@@ -170,6 +171,9 @@ bool DeserializeObsTransition(CefRefPtr<CefValue> input,
 			return false;
 		}
 	} else {
+		if (!CanCreateObsSourceType(id.c_str()))
+			return false;
+
 		transition = SETRACE_SCOPEREF(obs_source_create_private(
 			id.c_str(), id.c_str(), settings));
 	}

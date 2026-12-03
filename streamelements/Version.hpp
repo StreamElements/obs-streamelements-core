@@ -21,11 +21,13 @@
  * than being set by hand. Hand-setting it let the two disagree: when the
  * integration was held back the version had to be rolled back separately,
  * and flipping the build option alone would have registered the 6.8 calls
- * while still reporting 6.7.
+ * while still reporting 6.7. 6.9 guards against incomplete SVG Source
+ * installs. Hosts without WYVRN still report 6.7 to preserve the feature
+ * check for the optional 6.8 surface.
  */
 #ifndef HOST_API_VERSION_MINOR
 #ifdef SE_ENABLE_WYVRN
-#define HOST_API_VERSION_MINOR 8
+#define HOST_API_VERSION_MINOR 9
 #else
 #define HOST_API_VERSION_MINOR 7
 #endif

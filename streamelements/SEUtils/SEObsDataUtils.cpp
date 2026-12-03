@@ -1,5 +1,6 @@
 #include "SEObsDataUtils.hpp"
 
+#include "SEObsSourceCatalogUtils.hpp"
 #include "SEStringUtils.hpp"
 
 #include "../SETrace.hpp"
@@ -53,6 +54,9 @@ bool DeserializeObsSourceFilters(obs_source_t *source,
 			return false;
 
 		std::string sourceType = d->GetString("class");
+		if (!CanCreateObsSourceType(sourceType.c_str()))
+			return false;
+
 		std::string sourceName =
 			d->HasKey("name") && d->GetType("name") == VTYPE_STRING
 				? d->GetString("name")
