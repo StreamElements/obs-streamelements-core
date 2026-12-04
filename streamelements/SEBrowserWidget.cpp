@@ -655,29 +655,26 @@ void SEBrowserWidget::focusOutEvent(QFocusEvent *event)
 
 void SEBrowserWidget::RemoveVideoCompositionView()
 {
-	if (!m_activeVideoCompositionViewWidget)
-		return;
+	auto view = m_activeVideoCompositionViewWidget;
+	auto container = m_activeVideoCompositionViewWidgetContainer;
+	m_activeVideoCompositionViewWidget.clear();
+	m_activeVideoCompositionViewWidgetContainer.clear();
 
-	// Both members are QPointer, so a widget Qt already destroyed -- these
-	// are children of this widget and of each other -- reads back null and
-	// is not deleted a second time (CORE-786). Destroy() still has to run
-	// deterministically, which is why these are deleted by hand rather than
-	// left to the parent.
-	m_activeVideoCompositionViewWidget->hide();
-	m_activeVideoCompositionViewWidget->Destroy();
-	m_activeVideoCompositionViewWidget->setParent(nullptr);
-	delete m_activeVideoCompositionViewWidget.data();
+	// Delete both in place. Turning a native preview into a top-level
+	// widget just before deleting it moves Qt's static repaint entries
+	// while a dock is being removed (SELIVE-2T9). QWidget's destructor
+	// already removes the widget from its parent and repaint manager.
+	// Clear our handles before hide() can dispatch callbacks, and keep
+	// the local QPointers in case Qt deletes either widget during delivery.
+	if (view)
+		view->hide();
+	if (view)
+		view->Destroy();
+	delete view.data();
 
-	m_activeVideoCompositionViewWidget = nullptr;
-
-	if (m_activeVideoCompositionViewWidgetContainer) {
-		m_activeVideoCompositionViewWidgetContainer->hide();
-		m_activeVideoCompositionViewWidgetContainer->setParent(
-			nullptr);
-		delete m_activeVideoCompositionViewWidgetContainer.data();
-	}
-
-	m_activeVideoCompositionViewWidgetContainer = nullptr;
+	if (container)
+		container->hide();
+	delete container.data();
 }
 
 void SEBrowserWidget::UpdateCoords()
