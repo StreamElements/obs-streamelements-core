@@ -134,7 +134,7 @@ clang-format joining it onto one.
 | check | rule |
 | --- | --- |
 | `check_both_sentry_doors_are_owned` | `sentry_init()` installs an SEH filter **and** a `SIGABRT` handler; owning only the first sent every `abort()` somewhere else |
-| `check_abort_path_drops_own_frames` | the SIGABRT handler captures its own context, so our frames are on every abort in the process |
+| `check_abort_path_drops_own_frames` | the SIGABRT stack starts inside the handler; Win64 Sentry walks without DbgHelp and only the first crash may populate the stack |
 | `check_queued_window_tasks_do_not_capture_a_raw_this` | a dual-owned `QDialog` can be destroyed before its posted task runs; `open()`/`hide()` are virtual, so a raw capture reaches `_purecall` |
 | `check_sentry_is_handed_the_fault_not_our_handler` | the abort door captures its context inside our handler, so without a correction every event is titled after our own plumbing |
 | `check_the_abort_door_does_not_report_a_reentry` | the crash path pumps a modal loop, so a second `abort()` lands inside the first; chaining to sentry there reported one death twice, past the gate and the prompt |

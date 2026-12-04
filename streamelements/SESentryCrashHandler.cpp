@@ -1138,29 +1138,6 @@ static LONG HandleFatalException(PEXCEPTION_POINTERS pExceptionInfo,
 		}
 	}
 
-	if (s_crashContext) {
-#if defined(_M_AMD64)
-		// What the leading-frame skip needs in order to recognise the
-		// CRT frames the door runs through. Without it the skip stops
-		// on `raise` -- innermost on the purecall door, and not ours --
-		// having skipped nothing, and the gate then latches on our own
-		// handler frame and claims every abort in the process
-		// (SELIVE-230).
-		if (fromAbortDoor) {
-			size_t plumbingCount = 0;
-			const void *const *plumbing =
-				CrashPlumbingFunctions(&plumbingCount);
-
-			s_crashContext->SetCrashPlumbingFunctions(
-				plumbing, plumbingCount);
-		}
-#endif
-
-		s_crashContext->WalkStack(
-			pExceptionInfo->ContextRecord,
-			/*skipOwnLeadingFrames=*/fromAbortDoor);
-	}
-
 	// Stops host API calls from running once we are on the crash path. The
 	// consent prompt below is modal, and a modal message loop keeps
 	// dispatching to this process -- including Qt's posted events, and so
@@ -1217,6 +1194,25 @@ static LONG HandleFatalException(PEXCEPTION_POINTERS pExceptionInfo,
 	}
 
 	if (InterlockedIncrement(&s_insideExceptionFilter) == 1L) {
+		// The walker is shared. Only the first crash may populate it,
+		// and WER must already know where the fault stack starts.
+		if (s_crashContext) {
+#if defined(_M_AMD64)
+			if (fromAbortDoor) {
+				size_t plumbingCount = 0;
+				const void *const *plumbing =
+					CrashPlumbingFunctions(&plumbingCount);
+
+				s_crashContext->SetCrashPlumbingFunctions(
+					plumbing, plumbingCount);
+			}
+#endif
+
+			s_crashContext->WalkStack(
+				pExceptionInfo->ContextRecord,
+				/*skipOwnLeadingFrames=*/fromAbortDoor);
+		}
+
 		//
 		// What sentry gets. Only sentry: OBS's own filter below keeps
 		// the original, because its crash log should describe the

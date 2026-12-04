@@ -89,6 +89,17 @@ static CONTEXT g_advanced;
 static bool g_moved = false;
 static const void *const *g_plumbing = NULL;
 static size_t g_plumbingCount = 0;
+static DWORD64 g_visited[8];
+static size_t g_visitedCount = 0;
+static DWORD64 g_firstImage = 0;
+
+static bool VisitFrame(DWORD64 pc, DWORD64 image, void *)
+{
+	if (!g_visitedCount)
+		g_firstImage = image;
+	g_visited[g_visitedCount++] = pc;
+	return g_visitedCount < 8;
+}
 
 // Where a local of each named frame lived, recorded by that frame. A local
 // sits inside its function's own frame, which lies wholly below its caller's
@@ -110,6 +121,9 @@ __declspec(noinline) static void Handler(void)
 	g_advanced = g_captured;
 	g_moved = SEAdvanceContextPastPlumbing(&g_advanced, g_plumbing,
 					       g_plumbingCount);
+
+	g_visitedCount = 0;
+	SEVisitCrashFrames(&g_captured, VisitFrame, nullptr);
 
 	g_sink += 1;
 }
@@ -491,6 +505,40 @@ static void check_no_frame_means_no_boundary()
 	      "CORE-4749: a zero stack pointer must not wrap to the top of the address space");
 }
 
+static void check_raw_frames_preserve_the_fault_and_owning_image()
+{
+	Run(kDoor, sizeof(kDoor) / sizeof(kDoor[0]), Breaker);
+	check(g_visitedCount == 8,
+	      "the raw walk must reach the caller chain and honor early stop");
+	if (g_visitedCount < 6)
+		return;
+
+	check(g_visited[0] == g_captured.Rip,
+	      "the raw walk must not discard the first frame");
+	for (size_t i = 0; i < 5; ++i)
+		check(SEIsCrashPlumbingFrame(g_visited[i], kDoor, 5),
+		      "the raw walk must preserve abort plumbing for exact matching");
+	check(FunctionBaseOf((const void *)g_visited[5]) ==
+		      FunctionBaseOf((const void *)&Breaker),
+	      "the first real fault frame must survive the raw walk");
+
+	check(g_firstImage == (DWORD64)GetModuleHandleW(nullptr),
+	      "the raw walk must identify the frame's mapped module");
+	char name[MAX_PATH]{};
+	SEGetCrashImageName(g_firstImage, name);
+	check(_stricmp(name, "test_crash_plumbing_unwind.exe") == 0,
+	      "module ownership must be readable without symbol lookup");
+	SEGetCrashImageName(0, name);
+	check(!name[0], "anonymous memory must not name a module");
+
+	CONTEXT invalid = g_captured;
+	invalid.Rsp = 1;
+	g_visitedCount = 0;
+	SEVisitCrashFrames(&invalid, VisitFrame, nullptr);
+	check(!g_visitedCount,
+	      "a stack pointer outside the thread is rejected");
+}
+
 int main()
 {
 	check_every_listed_function_has_an_entry();
@@ -504,6 +552,7 @@ int main()
 	check_a_fault_inside_the_unwinder_is_caught();
 	check_the_wer_boundary_sits_below_the_fault_frame();
 	check_no_frame_means_no_boundary();
+	check_raw_frames_preserve_the_fault_and_owning_image();
 
 	if (failures) {
 		std::fprintf(stderr, "%d check(s) failed\n", failures);

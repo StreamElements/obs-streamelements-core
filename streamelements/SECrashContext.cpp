@@ -22,15 +22,19 @@
 #include <algorithm>
 
 #ifdef WIN32
-#include "deps/StackWalker/StackWalker.h"
 #include <io.h>
 #include <windows.h>
 #include <winuser.h>
 
+#if defined(SE_CRASH_HANDLER_SENTRY) && defined(_M_AMD64)
+#define SE_CRASH_CONTEXT_NATIVE_WALK
 // After <windows.h>, deliberately: this header needs it, and pulling it in
 // above would put it ahead of cef-headers.hpp, whose httplib must precede
 // <windows.h> or winsock2 redefines half of ws2def.h.
 #include "SECrashPlumbingUnwind.hpp"
+#else
+#include "deps/StackWalker/StackWalker.h"
+#endif
 #include <QString>
 #else
 #include <unistd.h>
@@ -110,11 +114,21 @@ static inline const char *IntToBuf(int value, char *buffer, size_t size)
 //
 #ifdef WIN32
 
-static class MyStackWalker : public StackWalker {
+class MyStackWalker
+#ifndef SE_CRASH_CONTEXT_NATIVE_WALK
+	: public StackWalker
+#endif
+{
 public:
+#ifdef SE_CRASH_CONTEXT_NATIVE_WALK
+	MyStackWalker()
+#else
 	MyStackWalker(int options) : StackWalker(options)
+#endif
 	{
+#ifndef SE_CRASH_CONTEXT_NATIVE_WALK
 		output.reserve(1024 * 16);
+#endif
 
 		//////////////////////////////////////////////////////
 		// Extract modules of interest from external JSON
@@ -244,6 +258,7 @@ public:
 	// itself clears.
 	void SetSkipLeadingOwnFrames(bool skip) { m_skippingOwnFrames = skip; }
 
+#ifdef SE_CRASH_CONTEXT_NATIVE_WALK
 	//
 	// The crash-plumbing functions, matched by exact function entry.
 	//
@@ -277,6 +292,60 @@ public:
 		m_plumbingCount = count;
 	}
 
+	void Walk(const CONTEXT *context)
+	{
+		m_frameCount = 0;
+		hasMatchModuleOfInterest = false;
+		SEVisitCrashFrames(
+			context,
+			[](DWORD64 pc, DWORD64 imageBase, void *data) {
+				auto &self =
+					*static_cast<MyStackWalker *>(data);
+				auto &frame = self.m_frames[self.m_frameCount];
+				SEGetCrashImageName(imageBase, frame.name);
+
+				// The gate compares names without extensions, as WER
+				// does. Keep the extension in the text attachment.
+				char *dot = strrchr(frame.name, '.');
+				if (dot)
+					*dot = '\0';
+				const bool skip =
+					self.ShouldSkipFrame(frame.name, pc);
+				if (!skip)
+					self.RecordModuleInterest(frame.name);
+				if (dot)
+					*dot = '.';
+				if (skip)
+					return true;
+
+				frame.pc = pc;
+				frame.imageBase = imageBase;
+				return ++self.m_frameCount < MaxFrames;
+			},
+			this);
+	}
+
+	std::string FormatStack() const
+	{
+		std::string text;
+		for (size_t i = 0; i < m_frameCount; ++i) {
+			const auto &frame = m_frames[i];
+			char line[2 * MAX_PATH];
+			if (frame.imageBase)
+				snprintf(line, sizeof(line),
+					 "%s\t0x%llx\t+0x%llx\n",
+					 frame.name[0] ? frame.name
+						       : "(unknown)",
+					 frame.pc, frame.pc - frame.imageBase);
+			else
+				snprintf(line, sizeof(line),
+					 "(unknown)\t0x%llx\n", frame.pc);
+			text += line;
+		}
+		return text;
+	}
+#endif
+
 protected:
 	bool IsModuleOfInterest(const char *moduleName) const
 	{
@@ -291,16 +360,13 @@ protected:
 		return false;
 	}
 
-	virtual void OnCallstackEntry(CallstackEntryType eType,
-				      CallstackEntry &entry) override
+	bool ShouldSkipFrame(const char *module, DWORD64 pc)
 	{
-		StackWalker::OnCallstackEntry(eType, entry);
-
-		if (!entry.offset)
-			return;
-
+#ifndef SE_CRASH_CONTEXT_NATIVE_WALK
+		UNUSED_PARAMETER(pc);
+#endif
 		if (m_skippingOwnFrames) {
-#if defined(_M_AMD64)
+#ifdef SE_CRASH_CONTEXT_NATIVE_WALK
 			if (m_plumbing && m_plumbingCount) {
 				//
 				// The door ONLY -- deliberately not "or a frame of
@@ -313,10 +379,9 @@ protected:
 				// check_the_door_rule_still_reports_our_own_purecall
 				// while this was being written, not afterwards.
 				//
-				if (SEIsCrashPlumbingFrame(entry.offset,
-							   m_plumbing,
+				if (SEIsCrashPlumbingFrame(pc, m_plumbing,
 							   m_plumbingCount))
-					return;
+					return true;
 
 				m_skippingOwnFrames = false;
 			} else
@@ -324,12 +389,30 @@ protected:
 			{
 				// No door supplied: the ownership-only rule, exactly
 				// as it shipped.
-				if (IsModuleOfInterest(entry.moduleName))
-					return;
+				if (IsModuleOfInterest(module))
+					return true;
 
 				m_skippingOwnFrames = false;
 			}
 		}
+		return false;
+	}
+
+	void RecordModuleInterest(const char *module)
+	{
+		if (!hasMatchModuleOfInterest)
+			hasMatchModuleOfInterest = IsModuleOfInterest(module);
+	}
+
+#ifndef SE_CRASH_CONTEXT_NATIVE_WALK
+	virtual void OnCallstackEntry(CallstackEntryType eType,
+				      CallstackEntry &entry) override
+	{
+		StackWalker::OnCallstackEntry(eType, entry);
+
+		if (!entry.offset ||
+		    ShouldSkipFrame(entry.moduleName, entry.offset))
+			return;
 
 #define LOCAL_SPACE "\t"
 		output += entry.loadedImageName;
@@ -344,20 +427,31 @@ protected:
 		output += "\n";
 #undef LOCAL_SPACE
 
-		if (!hasMatchModuleOfInterest)
-			hasMatchModuleOfInterest =
-				IsModuleOfInterest(entry.moduleName);
+		RecordModuleInterest(entry.moduleName);
 	}
+#endif
 
 public:
 	bool hasMatchModuleOfInterest = false;
 	std::vector<std::string> modulesOfInterest;
+#ifndef SE_CRASH_CONTEXT_NATIVE_WALK
 	std::string output;
+#endif
 
 private:
 	bool m_skippingOwnFrames = false;
+#ifdef SE_CRASH_CONTEXT_NATIVE_WALK
 	const void *const *m_plumbing = nullptr;
 	size_t m_plumbingCount = 0;
+	static constexpr size_t MaxFrames = 128;
+	struct RawFrame {
+		DWORD64 pc;
+		DWORD64 imageBase;
+		char name[MAX_PATH];
+	};
+	RawFrame m_frames[MaxFrames];
+	size_t m_frameCount = 0;
+#endif
 };
 
 #else
@@ -526,7 +620,7 @@ SECrashContext::SECrashContext()
 
 	m_impl = new Impl();
 
-#ifdef WIN32
+#if defined(WIN32) && !defined(SE_CRASH_CONTEXT_NATIVE_WALK)
 	m_impl->stackWalker = new MyStackWalker(
 		StackWalker::RetrieveSymbol | StackWalker::RetrieveLine |
 		StackWalker::RetrieveModuleInfo);
@@ -558,7 +652,7 @@ SECrashContext::~SECrashContext()
 void SECrashContext::SetCrashPlumbingFunctions(const void *const *plumbing,
 					       size_t count)
 {
-#if defined(WIN32) && defined(_M_AMD64)
+#ifdef SE_CRASH_CONTEXT_NATIVE_WALK
 	if (!m_impl || !m_impl->stackWalker)
 		return;
 
@@ -580,7 +674,9 @@ void SECrashContext::WalkStack(void *contextRecord,
 
 	m_impl->stackWalker->SetSkipLeadingOwnFrames(skipOwnLeadingFrames);
 
-#ifdef WIN32
+#ifdef SE_CRASH_CONTEXT_NATIVE_WALK
+	m_impl->stackWalker->Walk(static_cast<const CONTEXT *>(contextRecord));
+#elif defined(WIN32)
 	m_impl->stackWalker->ShowCallstack(::GetCurrentThread(),
 					   (PCONTEXT)contextRecord);
 #else
@@ -1474,17 +1570,22 @@ SECrashContext::Result SECrashContext::Collect()
 		result.attachments.push_back({wstring_to_utf8(wtempBufPath)});
 	});
 
-	if (m_impl && m_impl->stackWalker &&
-	    m_impl->stackWalker->output.size()) {
+	if (m_impl && m_impl->stackWalker) {
+#ifdef SE_CRASH_CONTEXT_NATIVE_WALK
+		const auto stack = m_impl->stackWalker->FormatStack();
+#else
+		const auto &stack = m_impl->stackWalker->output;
+#endif
+		if (stack.empty())
+			return result;
+
 		// Retrieve temporary path
 		std::wstring wtempBufPath;
 		if (!GetTemporaryFilePath(L"stack", L".txt", wtempBufPath))
 			return result;
 
 		os_quick_write_utf8_file(wstring_to_utf8(wtempBufPath).c_str(),
-					 m_impl->stackWalker->output.c_str(),
-					 m_impl->stackWalker->output.size(),
-					 false);
+					 stack.c_str(), stack.size(), false);
 
 		result.attachments.push_back({wstring_to_utf8(wtempBufPath)});
 	}
