@@ -182,6 +182,10 @@ bar and their hotkeys; and the start-streaming handover protocol
 (`SetStartStreamingMode`, `AdviseRequestStartStreamingAccepted`/`Rejected`,
 an acknowledge-timeout tracker).
 
+The manage-broadcast button belongs to OBS. Its visibility tracker holds a
+`QPointer` to the button and removes the event filter only if the target is
+still alive, so either can be destroyed first (SELIVE-2WP).
+
 Its `StartStreaming()` does not start a stream — it drives the native button
 through that handover. The preview decorations sit behind
 `SE_ENABLE_CENTRAL_WIDGET_DECORATIONS`, which is `0`; the switch is defined on

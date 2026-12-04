@@ -8172,6 +8172,26 @@ static void check_dialog_browser_teardown_is_reentry_safe()
 	      "CORE-4733: browser deletion must go through the checked local handle, never m_browser");
 }
 
+// SELIVE-2WP: OBS can destroy the broadcast button before its filter.
+static void check_visibility_tracker_detaches_only_from_a_live_target()
+{
+	const auto header = strip_line_comments(
+		slurp("streamelements/SENativeObsUIControlsManager.hpp"));
+	const auto tracker =
+		function_body(header, "class WidgetVisibilityChangeTracker");
+	const auto destructor =
+		function_body(tracker, "~WidgetVisibilityChangeTracker()");
+
+	const std::regex guardedTarget(R"(QPointer<QObject>\s+m_target;)");
+	const std::regex liveTargetRemoval(
+		R"(\{\s*if\s*\(m_target\)\s*\{\s*)"
+		R"(m_target->removeEventFilter\(this\);\s*\}\s*\})");
+	check(std::regex_search(tracker, guardedTarget),
+	      "SELIVE-2WP: the visibility tracker must use a guarded target");
+	check(std::regex_match(destructor, liveTargetRemoval),
+	      "SELIVE-2WP: remove the event filter only if the target is live");
+}
+
 static void check_selive_initializes_once_across_windows_layouts()
 {
 	const auto module = slurp("obs-streamelements-core-plugin.cpp");
@@ -8420,6 +8440,7 @@ int main()
 	check_hotkey_registrations_do_not_outlive_their_registrar();
 	check_message_bus_drains_http_workers_before_member_teardown();
 	check_dialog_browser_teardown_is_reentry_safe();
+	check_visibility_tracker_detaches_only_from_a_live_target();
 
 	if (failures) {
 		std::fprintf(stderr, "%d source invariant(s) violated\n",
