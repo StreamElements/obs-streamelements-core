@@ -596,8 +596,7 @@ static void check_abort_path_drops_own_frames()
 	// latches on SentryPurecallHandler two frames down. The door is matched
 	// by function entry instead.
 	//
-	check(cpp.find("SEIsCrashPlumbingFrame(entry.offset") !=
-		      std::string::npos,
+	check(cpp.find("SEIsCrashPlumbingFrame(pc") != std::string::npos,
 	      "SELIVE-230: the armed skip must recognise the abort door's own functions; ownership alone disengages on `raise` having skipped nothing, and the gate then claims every abort in the process");
 
 	// Present is not enough: the branch has to be REACHABLE. Pinning only
@@ -617,10 +616,10 @@ static void check_abort_path_drops_own_frames()
 	// our own crashes. This is exactly the shape a later tidy-up collapses
 	// into one condition, which is why it is pinned.
 	check(gateFlat.find(
-		      "IsModuleOfInterest(entry.moduleName)||SEIsCrashPlumbingFrame") ==
+		      "IsModuleOfInterest(module)||SEIsCrashPlumbingFrame") ==
 			      std::string::npos &&
 		      gateFlat.find(
-			      "SEIsCrashPlumbingFrame(entry.offset,m_plumbing,m_plumbingCount)||IsModuleOfInterest") ==
+			      "SEIsCrashPlumbingFrame(pc,m_plumbing,m_plumbingCount)||IsModuleOfInterest") ==
 			      std::string::npos,
 	      "SELIVE-230: the armed skip must match the door ALONE when one is supplied; or-ing ownership back in swallows a genuine fault of ours directly below _purecall, which is silent under-reporting and worse than the over-reporting it cures");
 
@@ -653,6 +652,28 @@ static void check_abort_path_drops_own_frames()
 	check(handlerFlat.find("CrashPlumbingFunctions(&plumbingCount)") !=
 		      std::string::npos,
 	      "SELIVE-230: the gate must take the door from the same CrashPlumbingFunctions() the context advance uses");
+
+	const auto walk = cpp.find("void SECrashContext::WalkStack(");
+	check(walk != std::string::npos &&
+		      cpp.find("#ifdef SE_CRASH_CONTEXT_NATIVE_WALK", walk) <
+			      cpp.find("->Walk(static_cast<const CONTEXT *>",
+				       walk) &&
+		      cpp.find("->Walk(static_cast<const CONTEXT *>", walk) <
+			      cpp.find("#elif defined(WIN32)", walk) &&
+		      cpp.find("#elif defined(WIN32)", walk) <
+			      cpp.find("->ShowCallstack(", walk) &&
+		      cpp.find("->ShowCallstack(", walk) != std::string::npos,
+	      "SELIVE-24/2N2: Win64 Sentry must not enter the DbgHelp walker");
+	const auto firstCrash = handlerFlat.find(
+		"if(InterlockedIncrement(&s_insideExceptionFilter)==1L){");
+	check(handlerFlat.find(
+		      "s_werRegistration.seHandlerStackPointer=boundary;") <
+			      firstCrash &&
+		      firstCrash <
+			      handlerFlat.find("s_crashContext->WalkStack(") &&
+		      handlerFlat.find("s_crashContext->WalkStack(") !=
+			      std::string::npos,
+	      "SELIVE-24/2N2: only the first crash may walk, after arming WER");
 }
 
 // Defined further down, with the scene-signal checks that first needed it.

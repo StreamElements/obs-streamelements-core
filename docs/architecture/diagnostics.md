@@ -86,7 +86,12 @@ Supporting pieces:
 
 - **`SECrashContext`** — the breadcrumbs attached to a report, including the
   async-call context stack the `QtPostTask` family maintains, so a crash inside
-  a queued task reports where it was posted from.
+  a queued task reports where it was posted from. On Win64 with Sentry, the
+  first fault owns the stack walk. The walker reads Windows unwind metadata
+  and mapped image names to decide whether to report. Its text attachment
+  records module names and addresses; Sentry's crash daemon resolves symbols
+  outside OBS. The in-process walk no longer loads PDBs or enters DbgHelp
+  (SELIVE-24, SELIVE-2N2). BugSplat and macOS keep their own existing walkers.
 - **`SECrashConsentDialog`** — asks before sending, and must disclose that
   reports are also sent automatically
   (`check_prompt_discloses_automatic_reports`). It is on the crash path, so it

@@ -81,4 +81,15 @@ bool SEIsCrashPlumbingFrame(DWORD64 instructionPointer,
 //
 DWORD64 SEStackBoundaryBelowFrame(const CONTEXT *faultFrame);
 
+// Bounded walk of the current thread's fault context. Uses Windows unwind
+// metadata, not DbgHelp or PDBs. The callback sees only valid executable
+// addresses and returns false to stop. No heap storage is needed.
+using SECrashFrameVisitor = bool (*)(DWORD64 pc, DWORD64 imageBase, void *data);
+void SEVisitCrashFrames(const CONTEXT *context, SECrashFrameVisitor visit,
+			void *data);
+
+// Best-effort filename of a mapped image, without consulting the loader or
+// symbol engine. Empty for anonymous code, unavailable or oversized paths.
+void SEGetCrashImageName(DWORD64 imageBase, char (&name)[MAX_PATH]);
+
 #endif // _M_AMD64
