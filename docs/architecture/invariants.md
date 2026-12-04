@@ -1,7 +1,7 @@
 # Enforced invariants
 
 `tests/test_source_invariants.cpp` opens the production sources and asserts
-that a fixed pattern is absent — or that a required one is present. **93
+that a fixed pattern is absent — or that a required one is present. **94
 checks** run from its `main()`. They exist because this plug-in's worst bugs
 are not type errors: they are a lock held one line too long, a strong pointer
 where a weak one belonged, an `#ifdef` that silently stopped meaning anything.
@@ -157,6 +157,7 @@ clang-format joining it onto one.
 | check | rule |
 | --- | --- |
 | `check_config_never_hands_libobs_a_null_config` | `config_open()`'s result is checked; libobs leaves the handle null on failure |
+| `check_config_operations_are_serialized_with_close` | one lock covers each ini operation, including borrowed-string copies and the final save and close; crash-time contact writes skip a busy config (SELIVE-2WA) |
 | `check_no_config_handle_escapes_an_early_return` | no `config_t` leaks through a `return` between open and close |
 | `check_rejected_signature_stops_the_handler` | the file server's rejection branch returns rather than falling through to serve the path |
 | `check_data_driven_scans_do_not_call_os_file_exists` | `os_file_exists("")` leaks one libobs allocation per call — an upstream bug that cost 37 per backup scan |

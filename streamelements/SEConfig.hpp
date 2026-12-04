@@ -3,6 +3,8 @@
 #include <obs-module.h>
 #include <util/config-file.h>
 
+#include <QMutex>
+
 #include <memory>
 #include <string>
 #include <mutex>
@@ -66,7 +68,7 @@ public:
 	// container, which is later than the save wants to be.
 	//
 	// The second half of the name is the job the s_destroyed latch used
-	// to do: GetConfig() returns null afterwards rather than re-opening
+	// to do: GetConfigLocked() returns null afterwards rather than re-opening
 	// the file. Every accessor below already treats a null config as
 	// "use the default", so a write that arrives late is a no-op rather
 	// than a crash -- and one does arrive late: SEDrainEventQueue() runs
@@ -76,24 +78,29 @@ public:
 	void CloseAndPreventFurtherReopens();
 
 public:
-	config_t* GetConfig();
 	void SaveConfig();
 
 private:
+	// The caller must hold m_configMutex until it is done with the handle
+	// and with any string borrowed from it.
+	config_t *GetConfigLocked();
+	void SaveConfigLocked();
+
 	//
 	// Every read and write below goes through these.
 	//
-	// GetConfig() can return null -- the profile directory can be
+	// GetConfigLocked() can return null -- the profile directory can be
 	// unwritable, or the path invalid -- and libobs dereferences a null
 	// config_t at config->mutex without checking for it, which crashed OBS
-	// on the start-up path (CORE-1900, SELIVE-8A). Passing GetConfig()
+	// on the start-up path (CORE-1900, SELIVE-8A). Passing GetConfigLocked()
 	// straight to a libobs config_* call is what made every accessor a
 	// crash of its own.
 	//
 	uint64_t ReadUint(const char *section, const char *name,
 			  uint64_t defaultValue = 0)
 	{
-		auto config = GetConfig();
+		std::lock_guard lock(m_configMutex);
+		auto config = GetConfigLocked();
 
 		return config ? config_get_uint(config, section, name)
 			      : defaultValue;
@@ -102,7 +109,8 @@ private:
 	bool ReadBool(const char *section, const char *name,
 		      bool defaultValue = false)
 	{
-		auto config = GetConfig();
+		std::lock_guard lock(m_configMutex);
+		auto config = GetConfigLocked();
 
 		return config ? config_get_bool(config, section, name)
 			      : defaultValue;
@@ -111,7 +119,8 @@ private:
 	std::string ReadString(const char *section, const char *name,
 			       const char *defaultValue = "")
 	{
-		auto config = GetConfig();
+		std::lock_guard lock(m_configMutex);
+		auto config = GetConfigLocked();
 
 		const char *value =
 			config ? config_get_string(config, section, name)
@@ -119,12 +128,14 @@ private:
 
 		// config_get_string() returns null for a key that is not set,
 		// and constructing a std::string from null is undefined.
+		// Copy the borrowed value before releasing the lock.
 		return value ? value : defaultValue;
 	}
 
 	void WriteUint(const char *section, const char *name, uint64_t value)
 	{
-		auto config = GetConfig();
+		std::lock_guard lock(m_configMutex);
+		auto config = GetConfigLocked();
 
 		if (config)
 			config_set_uint(config, section, name, value);
@@ -132,7 +143,8 @@ private:
 
 	void WriteBool(const char *section, const char *name, bool value)
 	{
-		auto config = GetConfig();
+		std::lock_guard lock(m_configMutex);
+		auto config = GetConfigLocked();
 
 		if (config)
 			config_set_bool(config, section, name, value);
@@ -141,11 +153,20 @@ private:
 	void WriteString(const char *section, const char *name,
 			 const char *value)
 	{
-		auto config = GetConfig();
+		std::lock_guard lock(m_configMutex);
+		WriteStringLocked(section, name, value);
+	}
+
+	void WriteStringLocked(const char *section, const char *name,
+			       const char *value)
+	{
+		auto config = GetConfigLocked();
 
 		if (config)
 			config_set_string(config, section, name, value);
 	}
+
+	void SaveCrashReportContact(const char *name, const char *value);
 
 public:
 	std::string GetScopedConfigStorageRootPath();
@@ -278,9 +299,7 @@ public:
 
 	void SetCrashReportUserName(std::string value)
 	{
-		WriteString("CrashReporting", "UserName", value.c_str());
-
-		SaveConfig();
+		SaveCrashReportContact("UserName", value.c_str());
 	}
 
 	std::string GetCrashReportUserEmail()
@@ -290,9 +309,7 @@ public:
 
 	void SetCrashReportUserEmail(std::string value)
 	{
-		WriteString("CrashReporting", "UserEmail", value.c_str());
-
-		SaveConfig();
+		SaveCrashReportContact("UserEmail", value.c_str());
 	}
 
 	std::string GetCrashReportUserDiscord()
@@ -302,9 +319,7 @@ public:
 
 	void SetCrashReportUserDiscord(std::string value)
 	{
-		WriteString("CrashReporting", "UserDiscord", value.c_str());
-
-		SaveConfig();
+		SaveCrashReportContact("UserDiscord", value.c_str());
 	}
 
 	std::string GetSceneItemsAuxActionsConfig()
@@ -336,6 +351,10 @@ public:
 	}
 
 private:
+	// libobs returns borrowed strings and config_close() frees them without
+	// taking its internal mutex. Serialize entire operations, not just
+	// access to the config_t pointer (SELIVE-2WA).
+	QMutex m_configMutex;
 	config_t* m_config = nullptr;
 	// True when m_config is the in-memory fallback, which has no file.
 	bool m_configIsMemoryOnly = false;

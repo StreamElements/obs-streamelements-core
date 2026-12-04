@@ -12,10 +12,11 @@ std::shared_ptr<SEConfig> SEConfig::Create()
 
 void SEConfig::CloseAndPreventFurtherReopens()
 {
+	std::lock_guard lock(m_configMutex);
 	if (m_closed)
 		return;
 
-	SaveConfig();
+	SaveConfigLocked();
 
 	if (m_config) {
 		config_close(SETRACE_DECREF(m_config));
@@ -35,8 +36,7 @@ SEConfig::~SEConfig()
 	CloseAndPreventFurtherReopens();
 }
 
-
-config_t* SEConfig::GetConfig()
+config_t *SEConfig::GetConfigLocked()
 {
 	// Closed for good; see CloseAndPreventFurtherReopens(). Re-opening
 	// here would create a second file handle after the final save, and
@@ -118,6 +118,12 @@ config_t* SEConfig::GetConfig()
 
 void SEConfig::SaveConfig()
 {
+	std::lock_guard lock(m_configMutex);
+	SaveConfigLocked();
+}
+
+void SEConfig::SaveConfigLocked()
+{
 	if (!m_config) return;
 
 	// The in-memory fallback has no file. config_save_safe() does not check
@@ -129,6 +135,19 @@ void SEConfig::SaveConfig()
 	config_set_uint(m_config, "Header", "Version", STREAMELEMENTS_PLUGIN_VERSION);
 
 	config_save_safe(m_config, "tmp", "bak");
+}
+
+void SEConfig::SaveCrashReportContact(const char *name, const char *value)
+{
+	// The crashing thread (or another suspended thread) may already hold
+	// the config lock. QMutex::tryLock() also safely fails on reentry by
+	// the owner. The contact is still included in this crash report.
+	std::unique_lock lock(m_configMutex, std::try_to_lock);
+	if (!lock)
+		return;
+
+	WriteStringLocked("CrashReporting", name, value);
+	SaveConfigLocked();
 }
 
 std::string SEConfig::GetHeapAnalyticsAppId()
@@ -197,8 +216,8 @@ std::string SEConfig::GetScopedConfigStorageRootPath()
 
 	char *configDir = obs_module_config_path("");
 
-	// Same two traps as in GetConfig(): a null path, and a trim that writes
-	// to index -1 on an empty one.
+	// Same two traps as in GetConfigLocked(): a null path, and a trim that
+	// writes to index -1 on an empty one.
 	if (configDir) {
 		const size_t configDirLength = strlen(configDir);
 

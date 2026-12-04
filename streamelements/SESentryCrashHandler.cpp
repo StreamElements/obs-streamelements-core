@@ -732,7 +732,7 @@ static void SetSentryUser(const std::string &name, const std::string &email,
 // file write, guarded so it only happens when there is something to store, and
 // it sits on a path that is already about to zip the entire configuration tree
 // -- but it is still file I/O on a dying process, which is why it is not done
-// unconditionally.
+// unconditionally. SEConfig also skips the write if its lock is busy.
 //
 static void PersistContactDetails(const std::string &name,
 				  const std::string &email,
