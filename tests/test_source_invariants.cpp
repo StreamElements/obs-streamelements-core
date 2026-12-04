@@ -2416,7 +2416,7 @@ static void check_the_analytics_managers_shared_state_is_atomic()
 
 // --- A null config_t must never reach libobs.
 //
-// GetConfig() ignored config_open()'s result. libobs leaves the config null
+// GetConfigLocked() ignored config_open()'s result. libobs leaves the config null
 // when it fails -- CONFIG_OPEN_ALWAYS creates the file, so a failure means the
 // directory could not be written at all -- and every accessor handed that
 // straight to libobs, which dereferences it at config->mutex without checking.
@@ -2424,12 +2424,12 @@ static void check_the_analytics_managers_shared_state_is_atomic()
 // not finish launching: 30 users on 26.9.4.994 (CORE-1900, SELIVE-8A).
 //
 // Asserts the three halves of the fix:
-//   * GetConfig() checks the open result and bails out before it touches the
+//   * GetConfigLocked() checks the open result and bails out before it uses the
 //     config;
-//   * SaveConfig() skips the in-memory fallback, which has no file and would
-//     otherwise be written into the process working directory;
-//   * no accessor passes GetConfig() straight to a libobs config_* call, and
-//     every null-safe helper actually tests the pointer.
+//   * SaveConfigLocked() skips the in-memory fallback, which has no file and
+//     would otherwise be written into the process working directory;
+//   * no accessor passes GetConfigLocked() straight to a libobs config_* call,
+//     and every null-safe helper actually tests the pointer.
 static void check_config_never_hands_libobs_a_null_config()
 {
 	const std::string cpp = strip_line_comments(
@@ -2437,11 +2437,11 @@ static void check_config_never_hands_libobs_a_null_config()
 	const std::string hpp = strip_line_comments(
 		slurp("streamelements/SEConfig.hpp"));
 
-	const std::string getConfig = function_body(
-		cpp, "config_t* SEConfig::GetConfig()");
+	const std::string getConfig =
+		function_body(cpp, "SEConfig::GetConfigLocked()");
 
 	check(!getConfig.empty(),
-	      "config: SEConfig::GetConfig() not found -- has it "
+	      "config: SEConfig::GetConfigLocked() not found -- has it "
 	      "moved? Point this invariant at it (CORE-1900)");
 
 	if (!getConfig.empty()) {
@@ -2452,20 +2452,20 @@ static void check_config_never_hands_libobs_a_null_config()
 
 		check(opened != std::string::npos &&
 			      tested != std::string::npos && tested > opened,
-		      "config: GetConfig() must check config_open()'s result -- "
+		      "config: GetConfigLocked() must check config_open()'s result -- "
 		      "libobs leaves the config null when it fails (CORE-1900)");
 
 		check(bailed != std::string::npos &&
 			      used != std::string::npos && bailed < used,
-		      "config: GetConfig() must return before it uses a config "
+		      "config: GetConfigLocked() must return before it uses a config "
 		      "it could not open (CORE-1900)");
 	}
 
 	const std::string saveConfig =
-		function_body(cpp, "void SEConfig::SaveConfig()");
+		function_body(cpp, "void SEConfig::SaveConfigLocked()");
 
 	check(saveConfig.find("m_configIsMemoryOnly") != std::string::npos,
-	      "config: SaveConfig() must skip the in-memory fallback, which has "
+	      "config: SaveConfigLocked() must skip the in-memory fallback, which has "
 	      "no file -- config_save_safe() would write .tmp and .bak into the "
 	      "working directory (CORE-1900)");
 
@@ -2476,8 +2476,8 @@ static void check_config_never_hands_libobs_a_null_config()
 	      "test it first (CORE-1900)");
 
 	// Every accessor goes through the null-safe helpers instead. The
-	// helpers call GetConfig() themselves, so what is banned is GetConfig()
-	// appearing inside a libobs config_* call's arguments.
+	// helpers call GetConfigLocked() themselves, so what is banned is
+	// GetConfigLocked() appearing inside a libobs config_* call's arguments.
 	for (const char *call : {"config_get_", "config_set_"}) {
 		for (auto p = hpp.find(call); p != std::string::npos;
 		     p = hpp.find(call, p + 1)) {
@@ -2496,16 +2496,17 @@ static void check_config_never_hands_libobs_a_null_config()
 				args.push_back(hpp[i]);
 			}
 
-			check(args.find("GetConfig()") == std::string::npos,
+			check(args.find("GetConfigLocked()") ==
+				      std::string::npos,
 			      "config: an accessor in SEConfig.hpp "
-			      "passes GetConfig() to libobs directly; libobs "
+			      "passes GetConfigLocked() to libobs directly; libobs "
 			      "does not null-check it. Use the Read*/Write* "
 			      "helpers (CORE-1900)");
 		}
 	}
 
 	const char *helpers[] = {"ReadUint",  "ReadBool",  "ReadString",
-				 "WriteUint", "WriteBool", "WriteString"};
+				 "WriteUint", "WriteBool", "WriteStringLocked"};
 
 	for (const char *helper : helpers) {
 		const std::string body =
@@ -2532,6 +2533,56 @@ static void check_config_never_hands_libobs_a_null_config()
 		       "libobs (CORE-1900)")
 			      .c_str());
 	}
+}
+
+// SELIVE-2WA: the handle and its borrowed strings must stay alive for whole
+// operations. A lock just inside GetConfigLocked() would not prevent the race.
+static void check_config_operations_are_serialized_with_close()
+{
+	const auto hdr =
+		strip_line_comments(slurp("streamelements/SEConfig.hpp"));
+	const auto cpp =
+		strip_line_comments(slurp("streamelements/SEConfig.cpp"));
+	const std::regex guard(
+		R"(^\{\s*std::lock_guard lock\(m_configMutex\);)");
+	for (const char *method : {"ReadUint", "ReadBool", "ReadString",
+				   "WriteUint", "WriteBool", "WriteString"}) {
+		const auto body =
+			function_body(hdr, std::string(" ") + method +
+						   "(const char *section");
+		check(std::regex_search(body, guard),
+		      (std::string("SELIVE-2WA: ") + method +
+		       " must hold the config lock for the whole operation")
+			      .c_str());
+	}
+
+	const auto save = function_body(cpp, "SEConfig::SaveConfig()");
+	const auto close =
+		function_body(cpp, "SEConfig::CloseAndPreventFurtherReopens()");
+	const auto finalSave = close.find("SaveConfigLocked();");
+	const auto freeHandle = close.find("config_close(");
+	const auto latch = close.find("m_closed = true;");
+	check(std::regex_search(save, guard) &&
+		      save.find("SaveConfigLocked();") != std::string::npos,
+	      "SELIVE-2WA: save must hold the config lock");
+	check(std::regex_search(close, guard) && finalSave < freeHandle &&
+		      freeHandle < latch && latch != std::string::npos,
+	      "SELIVE-2WA: the final save, close and latch must share one lock");
+
+	const auto get = hdr.find("config_t *GetConfigLocked();");
+	check(get != std::string::npos &&
+		      hdr.rfind("public:", get) < hdr.rfind("private:", get),
+	      "SELIVE-2WA: the raw handle must not escape to public callers");
+
+	const auto contact =
+		function_body(cpp, "SEConfig::SaveCrashReportContact");
+	const std::regex tryThenCheck(
+		R"(^\{\s*std::unique_lock lock\(m_configMutex, std::try_to_lock\);)"
+		R"(\s*if \(!lock\)\s*return;\s*WriteStringLocked\()");
+	check(hdr.find("QMutex m_configMutex;") != std::string::npos &&
+		      std::regex_search(contact, tryThenCheck) &&
+		      contact.find("SaveConfigLocked();") != std::string::npos,
+	      "SELIVE-2WA: crash-time contact persistence must skip a busy config");
 }
 
 // --- A rejected file-server request must stop, not fall through.
@@ -2896,7 +2947,7 @@ static void check_the_invoke_handler_is_not_immortal()
 // Owned now, and published in SEApiServices. Destroy() is gone, but both
 // halves of what it did survive under a name that says so:
 // CloseAndPreventFurtherReopens() flushes and closes while the filesystem
-// and libobs are both known good, and latches so GetConfig() cannot
+// and libobs are both known good, and latches so GetConfigLocked() cannot
 // re-open the file afterwards. Unlike Destroy() it leaves the object alive
 // and reading as defaults, so a late write is a no-op rather than a null
 // dereference.
@@ -2924,20 +2975,21 @@ static void check_the_config_is_owned_and_closed_explicitly()
 	      "Shutdown() no longer closes the config explicitly");
 
 	//
-	// The flag is what stops GetConfig() re-opening the file after the
+	// The flag is what stops GetConfigLocked() re-opening the file after the
 	// final save -- the job s_destroyed used to do, now per instance.
 	//
 	const std::string src =
 		strip_line_comments(slurp("streamelements/SEConfig.cpp"));
 
-	const std::string getConfig = function_body(src, "SEConfig::GetConfig");
+	const std::string getConfig =
+		function_body(src, "SEConfig::GetConfigLocked()");
 
 	check(!getConfig.empty(),
-	      "cannot find SEConfig::GetConfig -- this invariant needs "
+	      "cannot find SEConfig::GetConfigLocked -- this invariant needs "
 	      "updating");
 
 	check(getConfig.find("m_closed") != std::string::npos,
-	      "SEConfig::GetConfig() no longer checks m_closed, so a read "
+	      "SEConfig::GetConfigLocked() no longer checks m_closed, so a read "
 	      "after CloseAndPreventFurtherReopens() re-opens the ini and "
 	      "nothing ever closes it again");
 }
@@ -8389,6 +8441,7 @@ int main()
 	check_wyvrn_init_reports_its_outcome_to_analytics();
 	check_the_analytics_managers_shared_state_is_atomic();
 	check_config_never_hands_libobs_a_null_config();
+	check_config_operations_are_serialized_with_close();
 	check_rejected_signature_stops_the_handler();
 	check_injected_services_are_not_also_fetched_globally();
 	check_api_handler_takes_its_services_by_injection();

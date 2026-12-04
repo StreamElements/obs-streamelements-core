@@ -86,7 +86,11 @@ Three orderings in that list are load-bearing and each is pinned by a test.
 **`SEConfig` first.** Every service may read configuration, and the config is
 also the one thing `Shutdown()` closes explicitly and last
 (`CloseAndPreventFurtherReopens()`), after which it answers defaults instead
-of crashing.
+of crashing. One mutex covers each ini read, write and save, and the final
+save and close hold it together. This keeps libobs's strings alive through
+parsing and copying, even if a named-pipe worker reads during shutdown
+(SELIVE-2WA). Crash-time contact writes skip a busy config rather than wait
+for an interrupted operation; the contact details still go into the report.
 
 **`SECrashHandler` second.** It is constructed with the config and before the
 rest of the graph, so a crash anywhere in the remaining construction is
