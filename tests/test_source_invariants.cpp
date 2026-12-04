@@ -2090,6 +2090,26 @@ static void check_widget_teardown_leaves_the_paint_tree()
 	const std::string browser = strip_line_comments(
 		slurp("streamelements/SEBrowserWidget.cpp"));
 
+	const auto removeView = function_body(
+		browser, "void SEBrowserWidget::RemoveVideoCompositionView()");
+	const auto clearView =
+		removeView.find("m_activeVideoCompositionViewWidget.clear();");
+	const auto clearContainer = removeView.find(
+		"m_activeVideoCompositionViewWidgetContainer.clear();");
+	const auto hideView = removeView.find("view->hide();");
+	const auto stopView = removeView.find("view->Destroy();");
+	const auto deleteView = removeView.find("delete view.data();");
+	const auto deleteContainer =
+		removeView.find("delete container.data();");
+
+	check(removeView.find("setParent(") == std::string::npos &&
+		      clearView < hideView && clearContainer < hideView &&
+		      hideView < stopView && stopView < deleteView &&
+		      deleteView < deleteContainer &&
+		      deleteContainer != std::string::npos,
+	      "SELIVE-2T9: clear the tracked preview, stop its display and "
+	      "delete both widgets in place without moving repaint entries");
+
 	const std::string destroy = function_body(
 		browser, "void SEBrowserWidget::DestroyBrowser()");
 

@@ -120,7 +120,7 @@ clang-format joining it onto one.
 | --- | --- |
 | `check_widget_maps_hold_qpointer` | Qt owns the docks and widgets and destroys them when it likes |
 | `check_widget_manager_dtor_does_not_drain_events` | the destructor does not pump |
-| `check_widget_teardown_leaves_the_paint_tree` | a dock leaves the paint tree before destruction — Qt aborts in `_purecall` if a virtual call reaches a half-destroyed widget |
+| `check_widget_teardown_leaves_the_paint_tree` | a dock leaves the paint tree before destruction, but its native video preview is deleted without reparenting it through Qt's static repaint list |
 | `check_no_dock_is_added_to_an_invalid_area` | `Qt::NoDockWidgetArea` is not a valid `addDockWidget()` argument |
 | `check_menu_manager_update_guarded` | `Update()` is not called on a null manager during construction |
 | `check_non_modal_dialogs_are_closed_by_their_owner` | the dialog manager's destructor both rejects and satisfies every parked promise |

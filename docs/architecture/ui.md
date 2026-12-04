@@ -116,11 +116,17 @@ because of a crash:
 | `check_widget_maps_hold_qpointer` | widget maps hold `QPointer`, so a widget Qt deleted is observably gone rather than a dangling pointer |
 | `check_dock_deletion_is_gated` | a dock is only deleted when UI teardown is safe — see the CORE-786 trap in [Module lifecycle](module-lifecycle.md) |
 | `check_widget_manager_dtor_does_not_drain_events` | the destructor does not pump the event queue |
-| `check_widget_teardown_leaves_the_paint_tree` | teardown leaves the paint tree in a state Qt can still destroy |
+| `check_widget_teardown_leaves_the_paint_tree` | detach docks before browser teardown, but delete native preview children in place |
 | `check_no_dock_is_added_to_an_invalid_area` | a dock area is validated before `addDockWidget` |
 
 `check_deferred_deletes_hold_services_weakly` covers the other half: a
 `deleteLater` that outlives the services it captured.
+
+Removing a video-composition preview clears its two tracked handles, hides
+the view, stops its OBS display, and deletes the view and container without
+reparenting them. Qt removes each child from its own repaint manager on
+destruction. Promoting a native preview to a top-level widget first took
+Qt through the static repaint list during onboarding reset (SELIVE-2T9).
 
 ## Dialogs
 

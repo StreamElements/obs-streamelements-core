@@ -106,8 +106,8 @@ private:
 	bool m_isIncognito = false;
 
 	// QPointer: both are Qt children of this widget, so Qt may destroy them
-	// first during teardown. RemoveVideoCompositionView() deletes them by
-	// hand and must not do so twice (CORE-786).
+	// first during teardown. RemoveVideoCompositionView() deletes them in
+	// place and must not do so twice (CORE-786, SELIVE-2T9).
 	QPointer<QWidget> m_activeVideoCompositionViewWidgetContainer = nullptr;
 	QPointer<SEVideoCompositionViewWidget>
 		m_activeVideoCompositionViewWidget = nullptr;
