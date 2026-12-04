@@ -50,7 +50,7 @@ private:
 		typedef std::function<void(bool)> callback_t;
 
 	private:
-		QObject *m_target;
+		QPointer<QObject> m_target;
 		callback_t m_callback;
 
 	public:
@@ -63,7 +63,7 @@ private:
 
 		~WidgetVisibilityChangeTracker()
 		{
-			if (!m_target) {
+			if (m_target) {
 				m_target->removeEventFilter(this);
 			}
 		}
