@@ -1,7 +1,7 @@
 # Enforced invariants
 
 `tests/test_source_invariants.cpp` opens the production sources and asserts
-that a fixed pattern is absent — or that a required one is present. **94
+that a fixed pattern is absent — or that a required one is present. **95
 checks** run from its `main()`. They exist because this plug-in's worst bugs
 are not type errors: they are a lock held one line too long, a strong pointer
 where a weak one belonged, an `#ifdef` that silently stopped meaning anything.
@@ -122,6 +122,7 @@ clang-format joining it onto one.
 | `check_widget_manager_dtor_does_not_drain_events` | the destructor does not pump |
 | `check_widget_teardown_leaves_the_paint_tree` | a dock leaves the paint tree before destruction, but its native video preview is deleted without reparenting it through Qt's static repaint list |
 | `check_no_dock_is_added_to_an_invalid_area` | `Qt::NoDockWidgetArea` is not a valid `addDockWidget()` argument |
+| `check_dock_reorder_does_not_drain_events` | dock reordering returns without delivering posted events under the widget-manager lock (SELIVE-2R5) |
 | `check_menu_manager_update_guarded` | `Update()` is not called on a null manager during construction |
 | `check_non_modal_dialogs_are_closed_by_their_owner` | the dialog manager's destructor both rejects and satisfies every parked promise |
 | `check_dialog_browser_teardown_is_reentry_safe` | a dialog tracks its browser with `QPointer`, clears the member before CEF's nested event loop, and revalidates the local before either deletion form (CORE-4733) |

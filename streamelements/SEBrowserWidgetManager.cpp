@@ -1019,8 +1019,6 @@ bool SEBrowserWidgetManager::InsertDockingWidgetRelativeToId(
 		}
 	}
 
-	//QApplication::sendPostedEvents();
-
 	// Restore original size constraints
 	for (size_t key = 0; key < size_t(result.size()); ++key) {
 		auto group = result.at(key);
@@ -1042,8 +1040,9 @@ bool SEBrowserWidgetManager::InsertDockingWidgetRelativeToId(
 		}
 	}
 
-	SEDrainEventQueue();
-
+	// Let Qt deliver pending layout and window events after the API call
+	// unwinds. Draining here can re-enter dock code under the layout lock
+	// (SELIVE-2R5).
 	return true;
 }
 
