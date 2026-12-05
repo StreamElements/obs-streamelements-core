@@ -8285,6 +8285,29 @@ static void check_visibility_tracker_detaches_only_from_a_live_target()
 	      "SELIVE-2WP: remove the event filter only if the target is live");
 }
 
+// SELIVE-2R5: Qt failed while delivering posted events from inside the
+// dock reorder. Returning to Qt avoids dispatching them under the lock.
+static void check_dock_reorder_does_not_drain_events()
+{
+	const auto source = strip_line_comments(
+		slurp("streamelements/SEBrowserWidgetManager.cpp"));
+	const auto body = function_body(
+		source,
+		"SEBrowserWidgetManager::InsertDockingWidgetRelativeToId(");
+
+	check(body.find("->removeDockWidget(") != std::string::npos &&
+		      body.find("->addDockWidget(") != std::string::npos &&
+		      body.find("->tabifyDockWidget(") != std::string::npos,
+	      "SELIVE-2R5: dock reorder no longer has the expected layout "
+	      "operations; revisit the event-drain invariant");
+
+	const std::regex pump(
+		R"(\b(?:SEDrainEventQueue|sendPostedEvents|processEvents)\s*\()");
+	check(!std::regex_search(body, pump),
+	      "SELIVE-2R5: dock reorder must leave queued events for Qt's event "
+	      "loop instead of draining them under the manager lock");
+}
+
 static void check_selive_initializes_once_across_windows_layouts()
 {
 	const auto module = slurp("obs-streamelements-core-plugin.cpp");
@@ -8534,6 +8557,7 @@ int main()
 	check_hotkey_registrations_do_not_outlive_their_registrar();
 	check_message_bus_drains_http_workers_before_member_teardown();
 	check_dialog_browser_teardown_is_reentry_safe();
+	check_dock_reorder_does_not_drain_events();
 	check_visibility_tracker_detaches_only_from_a_live_target();
 
 	if (failures) {
