@@ -1,3 +1,17 @@
+### 26.12.7.1166
+
+- Fix: the Windows installer now uses the modern OBS plug-in location ahead of OBS Studio 34 while keeping standard and portable OBS 32.2.x and 33.0.x installations working.
+- Fix: Windows upgrades target the running OBS installation, preserve portable mode, and prevent old and new copies of SE.Live from adding duplicate menus or docks.
+- Fix: Windows setup and uninstall could crash while checking for files in a plug-in folder that did not exist.
+- Fix: importing from Streamlabs Desktop could fail or crash when its settings path was long, contained non-ASCII characters, or was unavailable.
+- Fix: loading a local asset larger than 4 GiB could fail, and a partial read could return the wrong data.
+- Fix: OBS could crash when a remote icon finished loading after the control that requested it was replaced or closed.
+- Fix: opening the source catalog no longer crashes OBS when the SVG Source plug-in is missing its data files or shader.
+- Fix: OBS could crash on exit if its broadcast button was destroyed before SE.Live finished cleaning up.
+- Fix: reading SE.Live settings while OBS was closing could crash the application.
+- Fix: resetting SE.Live onboarding could crash OBS while removing a dock's video preview.
+- Fix: the SE.Live crash reporter on Windows no longer loads debug symbols inside the failing OBS process when deciding whether to report a crash.
+
 ### 26.11.25.1141
 
 - New: added support for Razer WYVRN Chroma and Haptics integration
