@@ -1,3 +1,7 @@
+### 26.12.8.1169
+
+- Fix: reordering SE.Live docks now finishes before OBS processes the pending window updates.
+
 ### 26.12.7.1166
 
 - Fix: the Windows installer now uses the modern OBS plug-in location ahead of OBS Studio 34 while keeping standard and portable OBS 32.2.x and 33.0.x installations working.
