@@ -128,6 +128,13 @@ reparenting them. Qt removes each child from its own repaint manager on
 destruction. Promoting a native preview to a top-level widget first took
 Qt through the static repaint list during onboarding reset (SELIVE-2T9).
 
+`SEBrowserWidgetManager::InsertDockingWidgetRelativeToId()` rebuilds the dock
+groups in the target area and restores their size constraints. It leaves
+pending layout and window events to Qt's normal event loop instead of
+draining them while the manager's recursive mutex is held (SELIVE-2R5). The
+mutex does not block another callback on the same UI thread from re-entering
+the manager. `check_dock_reorder_does_not_drain_events` pins this rule.
+
 ## Dialogs
 
 `SEBrowserDialogManager` owns both kinds, and the design is about **promises**:
