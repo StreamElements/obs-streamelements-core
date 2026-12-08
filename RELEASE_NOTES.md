@@ -1,0 +1,1 @@
+- Fix: reordering SE.Live docks now finishes before OBS processes the pending window updates.
