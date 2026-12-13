@@ -8369,6 +8369,12 @@ static void check_selive_initializes_once_across_windows_layouts()
 			      std::string::npos &&
 		      updater.find("setNativeArguments(") != std::string::npos,
 	      "CORE-2972: pass the actual OBS target and portable mode through /D= without tokenizing a path with spaces");
+
+	check(updater.find("windows_dual_plugin_layout") == std::string::npos &&
+		      updater.find("StreamElements.Updater.LegacyDowngrade") ==
+			      std::string::npos,
+	      "CORE-2972: do not override the normal downgrade policy based "
+	      "on the target installer layout");
 }
 
 static void check_optional_assets_use_utf8_and_the_ui_thread()

@@ -710,29 +710,6 @@ static void check_for_updates_async(bool allowUseLastResponse, bool silent,
 								allow_downgrade;
 						}
 
-#ifdef _WIN32
-						// Legacy installers do not remove the new
-						// copies. OBS could keep using the newer
-						// one, or OBS 32 could find both copies.
-						if (update_available &&
-						    avail_version_number <
-							    installed_version_number &&
-						    !config_get_bool(
-							    manifest,
-							    "obs-browser",
-							    "windows_dual_plugin_layout")) {
-							update_available =
-								false;
-							blog(LOG_WARNING,
-							     "obs-streamelements-core: updater: refusing downgrade to an installer that cannot remove both plug-in layouts");
-							if (!context->silent)
-								ShowStatusBarMessage(
-									obs_module_text(
-										"StreamElements.Updater.LegacyDowngrade"),
-									true);
-						}
-#endif
-
 						if (update_available) {
 							ShowStatusBarMessage(
 								"Software update available.",
