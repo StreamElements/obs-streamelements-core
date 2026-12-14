@@ -58,7 +58,7 @@ clang-format joining it onto one.
 | check | rule |
 | --- | --- |
 | `check_obs_close_is_watched` | the OBS main window is watched for close, because the update thread queues one before `FINISHED_LOADING` |
-| `check_selive_initializes_once_across_windows_layouts` | two layouts share one module identity; a process claim and one-shot frontend startup prevent a second root, and the updater targets the running OBS executable |
+| `check_selive_initializes_once_across_windows_layouts` | two layouts share one module identity; a process claim and one-shot frontend startup prevent a second root; the updater targets the running OBS executable and uses the normal downgrade policy |
 | `check_event_pumps_are_counted` | every event pump goes through one choke point |
 | `check_dock_deletion_is_gated` | docks are not deleted when UI teardown is unsafe |
 | `check_only_the_destructor_starts_teardown` | `Shutdown()` has exactly one caller |

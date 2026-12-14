@@ -108,11 +108,11 @@ both layouts without touching OBS user data. The standard package is shared
 across standard OBS installs; each portable OBS root is independent.
 macOS packaging is unchanged.
 
-A Windows channel rollback to a package without `windows_dual_plugin_layout`
-does not run automatically: that package cannot remove the two managed
-copies. To roll back across the migration, uninstall the dual-layout
-package first and install the older package. On an OBS version that no
-longer loads legacy paths, keep a rollback package with the new layout.
+The updater applies the normal `allow_downgrade` setting on Windows, without
+requiring `windows_dual_plugin_layout` in the target manifest. New manifests
+still advertise that flag for older updaters that check it. A legacy-only
+installer cannot remove the newer managed copies, so use a dual-layout
+package for channel rollback.
 
 ## Switches
 
