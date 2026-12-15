@@ -8329,6 +8329,38 @@ static void check_windows_startup_docks_do_not_activate()
 			      std::string::npos,
 	      "Windows startup docks must show without activating; keep "
 	      "explicit activation for docks opened at runtime");
+
+	const auto browser = strip_line_comments(
+		slurp("streamelements/SEBrowserWidget.cpp"));
+	const auto filter =
+		function_body(browser, "bool SEBrowserWidget::eventFilter(");
+	const std::regex passiveFocus(
+		R"(if\s*\(event->type\(\)\s*==\s*QEvent::FocusIn\s*&&\s*)"
+		R"(watched->inherits\("QWindowContainer"\)\s*&&\s*)"
+		R"(static_cast<QFocusEvent \*>\(event\)->reason\(\)\s*==\s*)"
+		R"(Qt::ActiveWindowFocusReason\)\s*\{\s*return true;)");
+	check(browser.find("m_cefWidget->installEventFilter(this);") !=
+			      std::string::npos &&
+		      filter.find("QEvent::ChildPolished") <
+			      filter.find("child->installEventFilter(this);") &&
+		      std::regex_search(filter, passiveFocus) &&
+		      filter.find(
+			      "return QWidget::eventFilter(watched, event);") !=
+			      std::string::npos,
+	      "Windows browser containers must ignore passive activation "
+	      "without suppressing other focus events");
+	const auto focusIn =
+		function_body(browser, "void SEBrowserWidget::focusInEvent(");
+	const std::regex passiveForward(
+		R"(if\s*\(event->reason\(\)\s*==\s*Qt::ActiveWindowFocusReason\)\s*return;)");
+	std::smatch forwardGuard;
+	check(std::regex_search(focusIn, forwardGuard, passiveForward) &&
+		      static_cast<size_t>(forwardGuard.position()) <
+			      focusIn.find("m_cefWidget->setFocus();") &&
+		      focusIn.find("m_cefWidget->setFocus();") !=
+			      std::string::npos,
+	      "Windows must not forward passive activation as explicit "
+	      "focus to the browser");
 }
 
 static void check_selive_initializes_once_across_windows_layouts()

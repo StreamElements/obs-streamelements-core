@@ -177,6 +177,10 @@ private:
 	bool m_isWidgetInitialized = false;
 
 protected:
+#ifdef _WIN32
+	bool eventFilter(QObject *watched, QEvent *event) override;
+#endif
+
 	virtual bool event(QEvent* event) override
 	{
 		if (!m_isWidgetInitialized) {
