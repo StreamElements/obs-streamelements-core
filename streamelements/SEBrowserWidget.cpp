@@ -325,6 +325,10 @@ SEBrowserWidget::SEBrowserWidget(
 					? m_separateCookieManager
 					: apiServices->cefCookieManager);
 
+#ifdef _WIN32
+	m_cefWidget->installEventFilter(this);
+#endif
+
 	char portBuffer[8];
 
 	std::string script =
@@ -628,9 +632,43 @@ void SEBrowserWidget::BrowserLoadInitialPage(const char *const url)
 	m_cefWidget->setURL(m_url);
 }
 
+#ifdef _WIN32
+bool SEBrowserWidget::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == m_cefWidget && event->type() == QEvent::ChildPolished) {
+		// obs-browser builds the native window container when the panel
+		// is shown. ChildPolished lets us observe it once it is a widget,
+		// without depending on obs-browser's private widget layout.
+		auto *child = static_cast<QChildEvent *>(event)->child();
+		if (child->inherits("QWindowContainer"))
+			child->installEventFilter(this);
+	}
+
+	if (event->type() == QEvent::FocusIn &&
+	    watched->inherits("QWindowContainer") &&
+	    static_cast<QFocusEvent *>(event)->reason() ==
+		    Qt::ActiveWindowFocusReason) {
+		// A top-level activation restores Qt's logical focus. For a
+		// QWindowContainer, delivering that event also calls Win32
+		// SetFocus on the embedded window. Two floating docks can
+		// repeatedly activate each other this way.
+		return true;
+	}
+
+	return QWidget::eventFilter(watched, event);
+}
+#endif
+
 void SEBrowserWidget::focusInEvent(QFocusEvent *event)
 {
 	QWidget::focusInEvent(event);
+
+#ifdef _WIN32
+	// Do not turn a passive window activation into an explicit focus
+	// request by forwarding it with QWidget::setFocus's default reason.
+	if (event->reason() == Qt::ActiveWindowFocusReason)
+		return;
+#endif
 
 	if (IsTraceLogLevel()) {
 		blog(LOG_INFO, "QWidget::focusInEvent: reason %d: %s",

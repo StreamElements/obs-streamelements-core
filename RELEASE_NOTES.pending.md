@@ -1,0 +1,1 @@
+- Fix: OBS could freeze on Windows at startup when restored SE.Live browser docks fought for focus.
