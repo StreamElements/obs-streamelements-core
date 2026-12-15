@@ -135,6 +135,13 @@ draining them while the manager's recursive mutex is held (SELIVE-2R5). The
 mutex does not block another callback on the same UI thread from re-entering
 the manager. `check_dock_reorder_does_not_drain_events` pins this rule.
 
+On Windows, dock restoration during initialization shows docks without
+activating them. OBS can run a nested event loop while it loads Twitch
+channel info just after restoration. Explicitly activating each restored
+dock can move focus into a native browser child during that loop. Docks
+opened at runtime retain their normal activation behavior.
+`check_windows_startup_docks_do_not_activate` pins the distinction.
+
 ## Dialogs
 
 `SEBrowserDialogManager` owns both kinds, and the design is about **promises**:

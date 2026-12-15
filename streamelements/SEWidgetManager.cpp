@@ -314,6 +314,18 @@ bool SEWidgetManager::AddDockWidget(
 	dock->setFeatures(features);
 	dock->setWindowTitle(title);
 
+#ifdef _WIN32
+	// OBS can enter a nested event loop to load Twitch channel info
+	// just after restoring our docks. Do not have the restored windows
+	// compete for foreground focus while their native browser children
+	// are coming up. Mouse clicks and explicit focus still work.
+	const bool activateDock = SEIsEventPumpAllowed();
+	if (!activateDock)
+		dock->setAttribute(Qt::WA_ShowWithoutActivating);
+#else
+	const bool activateDock = true;
+#endif
+
 	dock->setWidget(widget);
 
 	//
@@ -428,10 +440,12 @@ bool SEWidgetManager::AddDockWidget(
 			1);
 	});
 
-	// Make effort to display QDockWidget on top of the main window right away
-	dock->raise();
-	dock->activateWindow();
-	dock->raise();
+	// Bring docks opened at runtime to the front.
+	if (activateDock) {
+		dock->raise();
+		dock->activateWindow();
+		dock->raise();
+	}
 
 	return true;
 }
