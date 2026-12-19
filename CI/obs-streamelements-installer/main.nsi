@@ -10,13 +10,22 @@ RequestExecutionLevel admin
 !include "Version.generated.nsh"
 
 !include "science.nsh"
+!include "diagnostics.nsh"
 !include "..\selive-windows-layout.nsh"
 
 # Installer file name
+!ifdef SE_DIAGNOSTIC_BUILD
+OutFile "SE.Live-Setup-${SETUP_VERSION}-diagnostic.exe"
+!else
 OutFile "obs-streamelements-setup.exe"
+!endif
 
 # Product display name
+!ifdef SE_DIAGNOSTIC_BUILD
+Name "${PRODUCT_NAME} v${PRODUCT_VERSION} Diagnostic"
+!else
 Name "${PRODUCT_NAME} v${PRODUCT_VERSION}"
+!endif
 
 # Brand on bottom of installer window
 BrandingText "${PRODUCT_NAME} v${PRODUCT_VERSION} (Setup v${SETUP_VERSION})"
@@ -25,7 +34,7 @@ BrandingText "${PRODUCT_NAME} v${PRODUCT_VERSION} (Setup v${SETUP_VERSION})"
 # Disable "Ignore" option in Abort/Retry/Ignore dialog
 #
 AllowSkipFiles off
-FileErrorText "Can not write to file:$\r$\n$0$\r$\n$\r$\nOBS Studio or one of its components might not have finished shutting down yet.$\r$\n$\r$\nPlease wait for a few moments and try again."
+FileErrorText "Setup could not write to this file:$\r$\n$0$\r$\n$\r$\nSee the installer Details for the failed operation and setup log location."
 
 Var /GLOBAL AutoStart
 
@@ -339,7 +348,7 @@ FunctionEnd
 Function LockedListShow
     StrCmp $g_Locked_Files_Checked "true" already_checked
 
-    DetailPrint "Checking for locked files..."
+    !insertmacro SELog "Checking for locked files..."
     SetPluginUnload alwaysoff
     !insertmacro SEAddLockPattern "$INSTDIR" "*.exe"
     !insertmacro SEAddLockPattern "$INSTDIR" "*.dll"
@@ -355,6 +364,7 @@ Function LockedListShow
     ;LockedList::AddFolder $INSTDIR\obs-plugins
     ;LockedList::Dialog /autonext /autoclose "" "" "" "Close All"
     Pop $R0
+    !insertmacro SELog "Lock check returned: $R0"
     StrCmp "$R0" "OK" programs_ok programs_error
 
 programs_error:
@@ -535,13 +545,19 @@ FunctionEnd
 !define SE_INPUT_BIN "${SE_PAYLOAD}\obs-plugins\64bit"
 !macro ExtractSEModule directory
     SetOutPath "${directory}"
+    !insertmacro SELog "[extract] ${directory}\${SE_MODULE}.dll"
     File "${SE_INPUT_BIN}\${SE_MODULE}.dll"
+    !insertmacro SELog "[extract] ${directory}\${SE_MODULE}.pdb"
     File "${SE_INPUT_BIN}\${SE_MODULE}.pdb"
+    !insertmacro SELog "[extract] Optional machine config and restore helpers in ${directory}"
     File /nonfatal "${SE_INPUT_BIN}\obs-streamelements-set-machine-config.*"
     File /nonfatal "${SE_INPUT_BIN}\${SE_MODULE}-streamelements-restore-script-host.*"
+    !insertmacro SELog "[extract] ${directory}\sentry-crash.exe (if bundled)"
     File /nonfatal "${SE_INPUT_BIN}\sentry-crash.exe"
+    !insertmacro SELog "[extract] ${directory}\se-crash-wer.dll (if bundled)"
     File /nonfatal "${SE_INPUT_BIN}\se-crash-wer.dll"
     ; Never beside obs64.exe: the SDK would register the ungated WER DLL.
+    !insertmacro SELog "[extract] ${directory}\sentry-wer.dll (if bundled)"
     File /nonfatal "${SE_INPUT_BIN}\sentry-wer.dll"
 !macroend
 
@@ -554,13 +570,22 @@ FunctionEnd
 ; Builtin Users may create directories in ProgramData; do not write into a
 ; pre-existing staging path. This installer is built with 32-bit NSIS.
 Function CreateProtectedDirectory
-    System::Call 'advapi32::ConvertStringSecurityDescriptorToSecurityDescriptorW(w "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)", i 1, *p .r1, p 0) i .r3'
-    StrCmp $3 0 error
+    System::Call 'advapi32::ConvertStringSecurityDescriptorToSecurityDescriptorW(w "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)", i 1, *p .r1, p 0) i .r3 ?e'
+    Pop $g_payloadError
+    ${If} $3 == 0
+        StrCpy $g_payloadReason "Could not prepare the directory security descriptor"
+        Goto error
+    ${EndIf}
     System::Call '*(i 12, p r1, i 0) p .r2'
-    System::Call 'kernel32::CreateDirectoryW(w r0, p r2) i .r3'
+    System::Call 'kernel32::CreateDirectoryW(w r0, p r2) i .r3 ?e'
+    Pop $g_payloadError
     System::Free $2
     System::Call 'kernel32::LocalFree(p r1) p'
-    StrCmp $3 0 error
+    ${If} $3 == 0
+        StrCpy $g_payloadReason "CreateDirectoryW failed with the protected directory ACL"
+        Goto error
+    ${EndIf}
+    StrCpy $g_payloadError ""
     ClearErrors
     Return
 error:
@@ -570,61 +595,78 @@ FunctionEnd
 Function InstallSELivePayload
     ClearErrors
     ${If} $g_portable == "1"
+        !insertmacro SEPayloadStep "create_portable_plugin_root" "$g_pluginBase"
         CreateDirectory "$g_pluginBase"
-        IfErrors failed
+        !insertmacro SEPayloadCheck failed
     ${Else}
         ${GetParent} "$g_pluginBase" $0
-        IfFileExists "$0" +3
+        ${IfNot} ${FileExists} "$0"
+            !insertmacro SEPayloadStep "create_shared_obs_root" "$0"
             Call CreateProtectedDirectory
-            IfErrors failed
+            !insertmacro SEPayloadCheck failed
+        ${EndIf}
+        !insertmacro SEPayloadStep "validate_shared_obs_root" "$0"
         Call CheckSELiveSharedDirectory
-        IfErrors failed
+        !insertmacro SEPayloadCheck failed
         StrCpy $0 "$g_pluginBase"
-        IfFileExists "$0" +3
+        ${IfNot} ${FileExists} "$0"
+            !insertmacro SEPayloadStep "create_shared_plugin_root" "$0"
             Call CreateProtectedDirectory
-            IfErrors failed
+            !insertmacro SEPayloadCheck failed
+        ${EndIf}
+        !insertmacro SEPayloadStep "validate_shared_plugin_root" "$0"
         Call CheckSELiveSharedDirectory
-        IfErrors failed
+        !insertmacro SEPayloadCheck failed
         StrCpy $0 "$g_pluginDir"
-        IfFileExists "$0" 0 +3
+        ${If} ${FileExists} "$0"
+            !insertmacro SEPayloadStep "validate_existing_plugin" "$0"
             Call CheckSELiveSharedDirectory
-            IfErrors failed
+            !insertmacro SEPayloadCheck failed
+        ${EndIf}
     ${EndIf}
+    !insertmacro SEPayloadStep "reserve_staging_name" "$g_pluginBase"
     GetTempFileName $g_pluginStage "$g_pluginBase"
-    IfErrors failed
+    !insertmacro SEPayloadCheck failed
+    !insertmacro SEPayloadStep "remove_staging_placeholder" "$g_pluginStage"
     Delete "$g_pluginStage"
-    IfErrors failed
+    !insertmacro SEPayloadCheck failed
     StrCpy $g_pluginBackup "$g_pluginStage.old"
 
+    !insertmacro SEPayloadStep "create_staging_directory" "$g_pluginStage"
     ${If} $g_portable == "1"
         CreateDirectory "$g_pluginStage"
     ${Else}
         StrCpy $0 "$g_pluginStage"
         Call CreateProtectedDirectory
     ${EndIf}
-    IfErrors failed
+    !insertmacro SEPayloadCheck failed
 
+    !insertmacro SEPayloadStep "extract_data" "$g_pluginStage\data"
     !insertmacro ExtractSEData "$g_pluginStage\data"
-    IfErrors discard_stage
+    !insertmacro SEPayloadCheck discard_stage
+    !insertmacro SEPayloadStep "extract_module" "$g_pluginStage"
     !insertmacro ExtractSEModule "$g_pluginStage"
-    IfErrors discard_stage
+    !insertmacro SEPayloadCheck discard_stage
 
     ${If} $g_portable == "0"
         ; OBS 32 searches the nested path; OBS 33 searches the flat path
         ; first. Both use the same data directory and DLL basename.
+        !insertmacro SEPayloadStep "extract_legacy_module" "$g_pluginStage\bin\64bit"
         !insertmacro ExtractSEModule "$g_pluginStage\bin\64bit"
-        IfErrors discard_stage
+        !insertmacro SEPayloadCheck discard_stage
     ${EndIf}
     SetOutPath "$INSTDIR"
 
     ; Save the current tree until publication completes. The staging and
     ; backup folders have different names, so OBS cannot discover them.
     IfFileExists "$g_pluginDir" 0 publish
-    Rename "$g_pluginDir" "$g_pluginBackup"
-    IfErrors discard_stage
+    !insertmacro SEPayloadStep "backup_installed_payload" "$g_pluginDir -> $g_pluginBackup"
+    !insertmacro SEMoveFile "$g_pluginDir" "$g_pluginBackup"
+    !insertmacro SEPayloadCheck discard_stage
 publish:
-    Rename "$g_pluginStage" "$g_pluginDir"
-    IfErrors restore_tree
+    !insertmacro SEPayloadStep "publish_payload" "$g_pluginStage -> $g_pluginDir"
+    !insertmacro SEMoveFile "$g_pluginStage" "$g_pluginDir"
+    !insertmacro SEPayloadCheck restore_tree
 
     ; Retire the OBS-root DLL on standard installs before launching OBS.
     ; Use a reversible rename: silently leaving a locked DLL would allow
@@ -632,16 +674,19 @@ publish:
     StrCpy $g_legacyModuleBackup "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll.selive-old"
     StrCpy $g_hadLegacyModule "0"
     IfFileExists "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll" 0 portable_payload
-    Rename "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll" "$g_legacyModuleBackup"
-    IfErrors restore_published_tree
+    !insertmacro SEPayloadStep "retire_legacy_module" "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll -> $g_legacyModuleBackup"
+    !insertmacro SEMoveFile "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll" "$g_legacyModuleBackup"
+    !insertmacro SEPayloadCheck restore_published_tree
     StrCpy $g_hadLegacyModule "1"
 
 portable_payload:
     ${If} $g_portable == "1"
+        !insertmacro SEPayloadStep "extract_portable_legacy_data" "$g_legacyData"
         !insertmacro ExtractSEData "$g_legacyData"
-        IfErrors restore_legacy_module
+        !insertmacro SEPayloadCheck restore_legacy_module
+        !insertmacro SEPayloadStep "extract_portable_legacy_module" "$g_legacyBin"
         !insertmacro ExtractSEModule "$g_legacyBin"
-        IfErrors restore_legacy_module
+        !insertmacro SEPayloadCheck restore_legacy_module
     ${EndIf}
 
     SetOutPath "$INSTDIR"
@@ -662,21 +707,28 @@ portable_payload:
         ${EndIf}
     ${EndIf}
     RMDir /r "$g_pluginBackup"
+    !insertmacro SELog "SE.Live payload installed."
+    StrCpy $g_payloadStep ""
     Return
 
 restore_legacy_module:
     Delete "$g_legacyBin\${SE_MODULE}.dll"
     StrCmp $g_hadLegacyModule "1" 0 restore_published_tree
-    Rename "$g_legacyModuleBackup" "$g_legacyBin\${SE_MODULE}.dll"
+    !insertmacro SERollbackMove "$g_legacyModuleBackup" "$g_legacyBin\${SE_MODULE}.dll"
 restore_published_tree:
     SetOutPath "$INSTDIR"
-    Rename "$g_pluginDir" "$g_pluginStage"
+    !insertmacro SERollbackMove "$g_pluginDir" "$g_pluginStage"
 restore_tree:
     IfFileExists "$g_pluginBackup" 0 discard_stage
-    Rename "$g_pluginBackup" "$g_pluginDir"
+    !insertmacro SERollbackMove "$g_pluginBackup" "$g_pluginDir"
 discard_stage:
     SetOutPath "$INSTDIR"
+    !insertmacro SELog "[cleanup] Remove staging directory: $g_pluginStage"
+    ClearErrors
     RMDir /r "$g_pluginStage"
+    ${If} ${Errors}
+        !insertmacro SELog "[cleanup] Could not remove the staging directory"
+    ${EndIf}
 failed:
     Push "Could not install SE.Live plug-in files. Close all OBS Studio instances and try again."
     Call AbortByLocalError
@@ -704,6 +756,9 @@ Section "${PRODUCT_SHORT_NAME} Add-On" section_install_streamelements
 
     SetOutPath "$INSTDIR"
 
+    !insertmacro SELog "OBS $g_obsVersion; portable=$g_portable; install directory=$INSTDIR"
+    !insertmacro SELog "Selected plug-in directory: $g_pluginDir"
+    Call ShowSetupLogLocation
     Call LockedListShow
 
     #########################################################################
@@ -885,12 +940,23 @@ Function .onGUIEnd
 FunctionEnd
 
 Function .onInstSuccess 
+    !insertmacro SELog "Installation completed."
+    Call ShowSetupLogLocation
     Call FinishInstallation
+FunctionEnd
+
+Function .onInstFailed
+    ; A built-in File error can abort before NSIS returns to our IfErrors check.
+    StrCmp $g_payloadStep "" +2
+        Call LogPayloadFailure
+    !insertmacro SELog "Installation did not complete."
+    Call ShowSetupLogLocation
 FunctionEnd
 
 Function .onInit
     Call scienceInit
     Call PreventMultipleInstances
+    Call OpenSetupLog
 
     SectionSetSize ${section_download_obs_studio} 150000
     SectionSetSize ${section_install_streamelements} 100000
@@ -1548,7 +1614,13 @@ Function AbortByLocalError
     Pop $g_instAbortReason
     StrCpy $g_instAbortSource "local_machine"
 
-    DetailPrint "$g_instAbortReason"
+    ${If} $g_payloadFailed != ""
+        ; Leave the existing analytics reason stable, but don't diagnose a lock
+        ; in the UI when this could be validation, extraction or a rename error.
+        DetailPrint "Could not install SE.Live plug-in files. See the failed step above."
+    ${Else}
+        !insertmacro SELog "$g_instAbortReason"
+    ${EndIf}
 
     Push 'se_live_installer_abort'
     Push ''

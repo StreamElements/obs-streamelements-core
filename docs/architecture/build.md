@@ -114,6 +114,15 @@ still advertise that flag for older updaters that check it. A legacy-only
 installer cannot remove the newer managed copies, so use a dual-layout
 package for channel rollback.
 
+Windows setup records its lock check, directory checks, payload staging and
+publication, and any rollback in the Details pane and a local
+`%ProgramData%\SE.Live-Setup-{GUID}\install.log`. A failure names the first
+failed operation and includes the Windows error when the operation exposes
+one. Directory policy rejections are separate from locks. The installer
+creates a new protected log folder for each run and does not upload the log.
+`makensis /DSE_DIAGNOSTIC_BUILD main.nsi` labels a build for support testing;
+it does not change the payload or install rules.
+
 ## Switches
 
 | variable | meaning |
