@@ -1,0 +1,105 @@
+name: Sign SE.Live 1181 diagnostic installer
+
+# One-off support build; not part of PR #218 or the release pipeline.
+on:
+  push:
+    branches: [ilya/core-2972-sign-diagnostic-1181]
+    paths: [.github/workflows/sign-diagnostic-1181.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    if: github.repository == 'StreamElements/obs-streamelements-core' && github.actor == 'zavitax'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Check out the tested diagnostic source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ab2b2a07b547b9abee8be37c029002c547ea8da2
+          persist-credentials: false
+
+      - name: Repackage the signed 1181 payload with diagnostics
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install -y nsis --version=3.03 --force --no-progress
+          if ($LASTEXITCODE) { throw 'NSIS installation failed' }
+
+          $original = Join-Path $env:RUNNER_TEMP '1181-x64.exe'
+          $expanded = Join-Path $env:RUNNER_TEMP '1181-payload'
+          Invoke-WebRequest -Uri 'https://github.com/StreamElements/obs-streamelements-core/releases/download/26.12.16.1181/obs-streamelements-setup-20261216001181-64bit.exe' -OutFile $original
+          $expected = '1ECD197F5278E5FAF9F591A0A4E16C7F463F1254B494B50CAF964AFC61BAB270'
+          $sig = Get-AuthenticodeSignature -LiteralPath $original
+          if ((Get-FileHash $original).Hash -ne $expected -or $sig.Status -ne 'Valid' -or
+              $sig.SignerCertificate.Subject -notlike '*STREAMELEMENTS PTE. LTD.*') {
+            throw 'The input is not the verified StreamElements 1181 package'
+          }
+          & 'C:\Program Files\7-Zip\7z.exe' x -y "-o$expanded" $original | Select-Object -Last 8
+          if ($LASTEXITCODE) { throw 'Could not extract the verified payload' }
+
+          $payload = Join-Path $expanded '$_16_'
+          $inputTree = 'CI/download/obs-streamelements-core/build64_qt6'
+          $bin = Join-Path $inputTree 'obs-plugins/64bit'
+          $data = Join-Path $inputTree 'data/obs-plugins/obs-streamelements-core'
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS'
+          New-Item -ItemType Directory -Force $bin, $data | Out-Null
+          Get-ChildItem -LiteralPath $payload -File | Copy-Item -Destination $bin
+          Copy-Item (Join-Path $payload 'data/*') $data -Recurse
+          Copy-Item (Join-Path $expanded 'obs-streamelements-uninstaller.exe') 'CI/obs-streamelements-uninstaller/'
+          foreach ($plugin in 'NSISConfig.dll','NSISHTTP.dll','NSISLockDetector.dll') {
+            Copy-Item (Join-Path (Join-Path $expanded '$PLUGINSDIR') $plugin) (Join-Path $nsis 'Plugins/x86-unicode') -Force
+          }
+
+          $staging = Join-Path $env:RUNNER_TEMP 'diagnostic-1181-to-sign'
+          New-Item -ItemType Directory $staging | Out-Null
+          Push-Location 'CI/obs-streamelements-installer'
+          try {
+            @('!define PRODUCT_VERSION "26.12.16.1181"', '!define SETUP_VERSION "26.12.16.1181"') |
+              Set-Content -Encoding Ascii 'Version.generated.nsh'
+            & (Join-Path $nsis 'makensis.exe') /V2 /DSE_DIAGNOSTIC_BUILD main.nsi
+            if ($LASTEXITCODE) { throw 'Diagnostic NSIS build failed' }
+            Copy-Item -LiteralPath 'SE.Live-Setup-26.12.16.1181-diagnostic.exe' -Destination $staging
+          } finally {
+            Pop-Location
+          }
+          Get-FileHash (Join-Path $staging 'SE.Live-Setup-26.12.16.1181-diagnostic.exe')
+
+      - name: Sign the single staged installer with StreamElements
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: SE-Live
+          certificate-profile-name: StreamElements
+          files-folder: '${{ runner.temp }}\diagnostic-1181-to-sign'
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Verify the timestamped publisher signature
+        shell: pwsh
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'diagnostic-1181-to-sign/SE.Live-Setup-26.12.16.1181-diagnostic.exe'
+          $sig = Get-AuthenticodeSignature -LiteralPath $file
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*STREAMELEMENTS PTE. LTD.*' -or
+              !$sig.TimeStamperCertificate) {
+            throw 'Installer is missing a valid, timestamped StreamElements signature'
+          }
+          $sha = (Get-FileHash $file).Hash
+          "Publishers: $($sig.SignerCertificate.Subject)" >> $env:GITHUB_STEP_SUMMARY
+          "SHA-256: ``$sha``" >> $env:GITHUB_STEP_SUMMARY
+          Write-Host "Verified signed installer SHA-256: $sha"
+
+      - name: Upload support artifact only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: SE.Live-1181-diagnostic-signed
+          path: '${{ runner.temp }}/diagnostic-1181-to-sign/SE.Live-Setup-26.12.16.1181-diagnostic.exe'
+          if-no-files-found: error
+          retention-days: 7
