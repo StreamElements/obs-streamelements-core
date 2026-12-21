@@ -17,7 +17,7 @@ jobs:
       - name: Check out the test installer source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: 0904b9db56f90585c4334ea87b52840082865266
+          ref: 8d64806895bced009318859c24aa16ee1b9422f4
           persist-credentials: false
 
       - name: Build and verify the Windows payload helper
