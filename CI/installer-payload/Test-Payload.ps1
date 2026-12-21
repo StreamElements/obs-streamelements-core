@@ -131,3 +131,7 @@ try {
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force
 }
+
+# The last native command is an intentional negative test. PowerShell's
+# GitHub Actions wrapper otherwise uses that fixture exit code for the step.
+$global:LASTEXITCODE = 0
