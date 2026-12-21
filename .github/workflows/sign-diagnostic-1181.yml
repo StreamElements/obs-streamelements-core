@@ -49,7 +49,8 @@ jobs:
           Get-ChildItem -LiteralPath $payload -File | Copy-Item -Destination $bin
           Copy-Item (Join-Path $payload 'data/*') $data -Recurse
           Copy-Item (Join-Path $expanded 'obs-streamelements-uninstaller.exe') 'CI/obs-streamelements-uninstaller/'
-          foreach ($plugin in 'NSISConfig.dll','NSISHTTP.dll','NSISLockDetector.dll') {
+          # Keep the exact runtime plug-ins used in the signed 1181 installer.
+          foreach ($plugin in 'Dialer.dll','INetC.dll','nsDialogs.dll','NSISConfig.dll','NSISHTTP.dll','NSISLockDetector.dll','System.dll') {
             Copy-Item (Join-Path (Join-Path $expanded '$PLUGINSDIR') $plugin) (Join-Path $nsis 'Plugins/x86-unicode') -Force
           }
 
