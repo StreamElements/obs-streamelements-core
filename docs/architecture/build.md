@@ -123,6 +123,19 @@ creates a new protected log folder for each run and does not upload the log.
 `makensis /DSE_DIAGNOSTIC_BUILD main.nsi` labels a build for support testing;
 it does not change the payload or install rules.
 
+For the off-channel Windows layout test, `SE_SAFE_LAYOUT_TEST` selects the
+separate `SELiveInstallerPayload` helper for standard installs and removal.
+Build it from `CI/installer-payload` and put the executable in both NSIS
+`resources` folders before compiling either script. OBS 32.2.x uses the
+selected OBS tree's legacy location; OBS 33 uses the flat ProgramData layout.
+The helper pins directory handles, opens children without following reparses,
+and creates private staging entries without reusing somebody else's. It checks
+SE.Live's existing payload and the ability to delete its entry via its parent;
+it does not require the shared OBS directories to have an administrator owner
+or prohibit creating siblings. It publishes and rolls back by handle, without
+handing the checked names back to NSIS for publication. Portable mode is
+unchanged. This flag is not enabled in the release build.
+
 ## Switches
 
 | variable | meaning |

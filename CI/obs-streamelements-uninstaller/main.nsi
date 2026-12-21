@@ -163,6 +163,26 @@ Section "section_main" section_main
 
     Call LockedListShow
 
+    !ifdef SE_SAFE_LAYOUT_TEST
+        ${If} $g_portable == "0"
+            SetOutPath "$PLUGINSDIR\se-payload"
+            File "resources\SELiveInstallerPayload.exe"
+            nsExec::ExecToStack '"$PLUGINSDIR\se-payload\SELiveInstallerPayload.exe" remove "$INSTDIR"'
+            Pop $R0
+            Pop $R1
+            DetailPrint "$R1"
+            SetOutPath "$INSTDIR"
+            ${If} $R0 != "0"
+                Push "SE.Live could not safely remove the standard payload. See Details."
+                Call AbortByLocalError
+            ${EndIf}
+            !insertmacro SEDeleteWerValue "$g_pluginDir"
+            !insertmacro SEDeleteWerValue "$g_legacyBin"
+            !insertmacro SEDeleteWerValue "$INSTDIR\obs-plugins\64bit"
+            Goto removed_layout
+        ${EndIf}
+    !endif
+
     IfFileExists "$g_pluginDir" 0 remove_legacy
     ${If} $g_portable == "0"
         ${GetParent} "$g_pluginBase" $0
@@ -192,6 +212,9 @@ remove_legacy:
     Delete "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll.selive-old"
     RMDir /r "$INSTDIR\data\obs-plugins\${SE_MODULE}"
 
+    !ifdef SE_SAFE_LAYOUT_TEST
+removed_layout:
+    !endif
     # Both backends' runtimes are removed regardless of which one this build
     # ships. An upgrade that switches backends would otherwise leave the
     # previous install's files on disk forever -- a stale BugSplat64.dll next

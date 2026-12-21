@@ -1,0 +1,133 @@
+param([Parameter(Mandatory)][string]$Fixture)
+$ErrorActionPreference = 'Stop'
+$root = Join-Path $env:TEMP ('selive-layout-' + [guid]::NewGuid().ToString('N'))
+$module = 'obs-streamelements-core'
+$principal = [Security.Principal.WindowsIdentity]::GetCurrent()
+if (!(New-Object Security.Principal.WindowsPrincipal($principal)).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Run this scratch-directory test in an elevated disposable Windows environment'
+}
+
+function New-ProtectedDirectory($Path, $Owner = 'BA', $UsersExtra = '') {
+    New-Item -ItemType Directory -Force $Path | Out-Null
+    $sd = [Security.AccessControl.DirectorySecurity]::new()
+    $sd.SetSecurityDescriptorSddlForm(
+        "O:${Owner}G:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)$UsersExtra")
+    Set-Acl -LiteralPath $Path -AclObject $sd
+}
+
+function Invoke-Fixture([string]$Mode, [string]$Expected = '') {
+    $output = & $exe $Mode $obs $programData
+    $exitCode = $LASTEXITCODE
+    $output | Out-Host
+    if ($Expected) {
+        if ($exitCode -eq 0 -or ($output -join "`n") -notmatch $Expected) {
+            throw "$Mode did not reject the unsafe directory for the expected reason"
+        }
+    } elseif ($exitCode -ne 0) {
+        throw "$Mode failed (exit $exitCode)"
+    }
+}
+
+function Has-File([string]$Path) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Missing $Path" }
+}
+
+function Missing-Path([string]$Path) {
+    if (Test-Path -LiteralPath $Path) { throw "Unexpected $Path" }
+}
+
+New-ProtectedDirectory $root
+try {
+    $tools = Join-Path $root 'tools'
+    New-ProtectedDirectory $tools
+    $exe = Join-Path $tools 'fixture.exe'
+    Copy-Item -LiteralPath $Fixture -Destination $exe
+    $sourceData = Join-Path $tools 'payload\data'
+    New-Item -ItemType Directory -Force $sourceData | Out-Null
+    Set-Content -LiteralPath (Join-Path $tools "payload\$module.dll") 'module fixture'
+    Set-Content -LiteralPath (Join-Path $tools 'payload\sentry-crash.exe') 'helper fixture'
+    Set-Content -LiteralPath (Join-Path $sourceData 'asset.txt') 'data fixture'
+
+    $obs = Join-Path $root 'OBS Studio'
+    New-ProtectedDirectory $obs
+    $oldBin = Join-Path $obs 'obs-plugins\64bit'
+    $oldData = Join-Path $obs "data\obs-plugins\$module"
+    New-Item -ItemType Directory -Force $oldBin,(Split-Path $oldData) | Out-Null
+    # Keep the protected ACL explicit for all of the legacy directories.
+    New-ProtectedDirectory (Join-Path $obs 'obs-plugins')
+    New-ProtectedDirectory $oldBin
+    New-ProtectedDirectory (Join-Path $obs 'data')
+    New-ProtectedDirectory (Split-Path $oldData)
+    $programData = Join-Path $root 'FakeProgramData'
+    New-ProtectedDirectory $programData
+    $sharedObs = Join-Path $programData 'obs-studio'
+    $sharedPlugins = Join-Path $sharedObs 'plugins'
+    $new = Join-Path $sharedPlugins $module
+
+    'OBS 32 legacy: no shared OBS tree required or created'
+    Invoke-Fixture legacy
+    Has-File (Join-Path $oldBin "$module.dll")
+    Has-File (Join-Path $oldData 'asset.txt')
+    Missing-Path $sharedObs
+
+    'OBS 33 modern: shared owner differs; Users may create siblings'
+    New-ProtectedDirectory $sharedObs $principal.User.Value '(A;;0x4;;;BU)'
+    New-ProtectedDirectory $sharedPlugins $principal.User.Value '(A;;0x4;;;BU)'
+    $other = Join-Path $sharedPlugins 'other-obs-plugin'
+    New-ProtectedDirectory $other
+    Set-Content -LiteralPath (Join-Path $other 'sentinel.txt') 'leave this alone'
+    $sharedAclBefore = (Get-Acl -LiteralPath $sharedObs).Sddl
+    Invoke-Fixture modern
+    Has-File (Join-Path $new "$module.dll")
+    Has-File (Join-Path $new 'data\asset.txt')
+    Missing-Path (Join-Path $oldBin "$module.dll")
+    if ((Get-Acl -LiteralPath $sharedObs).Sddl -ne $sharedAclBefore) {
+        throw 'Setup changed the ACL or owner of the shared OBS directory'
+    }
+    Has-File (Join-Path $other 'sentinel.txt')
+
+    'Modern upgrade and locked legacy rollback'
+    Invoke-Fixture modern
+    $legacy = Join-Path $oldBin "$module.dll"
+    Set-Content -LiteralPath $legacy 'locked module'
+    $hold = [IO.File]::Open($legacy, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try { Invoke-Fixture modern 'Win32 32' } finally { $hold.Dispose() }
+    Has-File (Join-Path $new "$module.dll")
+    Has-File $legacy
+    Invoke-Fixture modern
+    Missing-Path $legacy
+
+    'Downgrade to supported OBS 32, then remove the managed payload'
+    Invoke-Fixture legacy
+    Missing-Path $new
+    Has-File $legacy
+    Invoke-Fixture remove
+    Missing-Path $legacy
+    Missing-Path $oldData
+    Has-File (Join-Path $other 'sentinel.txt')
+
+    'Reject a parent that allows deleting the SE.Live child'
+    New-ProtectedDirectory $sharedPlugins $principal.User.Value '(A;;0x40;;;BU)'
+    Invoke-Fixture modern 'can modify or replace parent'
+    Missing-Path $new
+
+    'Reject a redirected component without writing to its target'
+    $alternateRoot = Join-Path $root 'RedirectedProgramData'
+    $target = Join-Path $root 'JunctionTarget'
+    New-ProtectedDirectory $alternateRoot
+    New-ProtectedDirectory $target
+    $junction = Join-Path $alternateRoot 'obs-studio'
+    New-Item -ItemType Junction -Path $junction -Target $target | Out-Null
+    try {
+        $programData = $alternateRoot
+        Invoke-Fixture modern 'Win32 (5|1920|439[0-9])|redirected'
+        Missing-Path (Join-Path $target 'plugins')
+    } finally {
+        [IO.Directory]::Delete($junction)
+    }
+
+    'PASS: handle-relative installation, upgrade, removal, and rejection tests'
+} finally {
+    Remove-Item -LiteralPath $root -Recurse -Force
+}
