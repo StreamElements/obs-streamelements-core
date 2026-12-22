@@ -1,3 +1,9 @@
 - Fix: Windows setup could refuse an existing OBS plug-in folder and
   incorrectly ask users to close OBS. Setup now supports the existing shared
   folder owner and logs the failed operation when installation cannot finish.
+- Fix: standard Windows installs now use the legacy OBS installation folder
+  for OBS 32.2.x and the modern ProgramData location for OBS 33 and newer.
+  Portable installs continue to support both layouts.
+- New: Windows setup saves detailed local logs with the failed operation,
+  affected path, Windows error, and rollback results. The installer shows
+  where to find the logs so they can be shared with support.
