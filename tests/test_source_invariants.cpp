@@ -8409,11 +8409,36 @@ static void check_selive_initializes_once_across_windows_layouts()
 		      installer.find(R"(ExtractSEModule "$g_legacyBin")") !=
 			      std::string::npos &&
 		      installer.find(
-			      R"(Rename "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll" "$g_legacyModuleBackup")") !=
+			      R"(SEMoveFile "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll" "$g_legacyModuleBackup")") !=
 			      std::string::npos &&
 		      uninstaller.find(R"(RMDir /r "$g_pluginDir")") !=
 			      std::string::npos,
 	      "CORE-2972: both layouts must be installed and removed; do not leave a second OBS 32-visible copy");
+	const auto diagnostics =
+		slurp("CI/obs-streamelements-installer/diagnostics.nsh");
+	const auto helper = slurp("CI/installer-payload/main.cpp");
+	const auto helperAction =
+		slurp(".github/actions/installer-payload/action.yml");
+	check(installer.find("SE_SAFE_LAYOUT_TEST") == std::string::npos &&
+		      uninstaller.find("SE_SAFE_LAYOUT_TEST") ==
+			      std::string::npos &&
+		      installer.find("Call InstallStandardSELivePayload") !=
+			      std::string::npos &&
+		      helper.find("NtCreateFile") != std::string::npos &&
+		      helper.find("NtSetInformationFile") !=
+			      std::string::npos &&
+		      helperAction.find("Test-Payload.ps1") !=
+			      std::string::npos &&
+		      helperAction.find("TimeStamperCertificate") !=
+			      std::string::npos,
+	      "CORE-2972: the product installer must use the tested native helper, signed before packaging");
+	check(diagnostics.find("kernel32::MoveFileW") != std::string::npos &&
+		      diagnostics.find("i .r7 ?e'\n    Pop $g_payloadError") !=
+			      std::string::npos &&
+		      diagnostics.find(
+			      "Call LogPayloadFailure\n        Goto") !=
+			      std::string::npos,
+	      "CORE-2972: capture the rename error before logging or rolling back");
 
 	const auto updater = slurp("streamelements/updater/updater.cpp");
 	check(updater.find("QCoreApplication::applicationFilePath()") !=

@@ -46,6 +46,16 @@ permissions:
   contents: read
 
 jobs:
+  installer-payload:
+    name: Windows installer payload
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and exercise directory publication
+        uses: ./.github/actions/installer-payload
+        with:
+          destination: '${{ runner.temp }}/tested-installer-helper'
+
   ctest:
     name: ctest (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

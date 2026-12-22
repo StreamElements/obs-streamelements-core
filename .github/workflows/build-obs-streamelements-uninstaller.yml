@@ -101,6 +101,15 @@ jobs:
 
           xcopy nsis "%ProgramFiles(x86)%\NSIS" /S /E /I /Y
 
+      - name: Prepare the payload helper
+        uses: ./.github/actions/installer-payload
+        with:
+          destination: '${{ env.ROOT }}/resources'
+          sign: ${{ env.SIGN_BINARIES }}
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+
       - name: Build installer
         shell: cmd
         run: |

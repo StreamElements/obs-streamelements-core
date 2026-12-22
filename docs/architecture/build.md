@@ -85,17 +85,18 @@ The only obs-provided helpers this repository's `CMakeLists.txt` calls are
 
 The CI zip is an input to NSIS, not an installed plug-in tree. It retains
 the existing `obs-plugins/64bit` and `data/obs-plugins` staging paths.
-NSIS installs the same payload twice, keeping the module name unchanged.
+Standard setup selects the layout by OBS version. Portable setup retains both
+layouts, keeping the module name unchanged.
 
 | Target | OBS 33+ | OBS 32.2.x |
 | --- | --- | --- |
-| Standard | `%ProgramData%\obs-studio\plugins\obs-streamelements-core\` | `bin\64bit\` inside the same plug-in directory |
+| Standard | `%ProgramData%\obs-studio\plugins\obs-streamelements-core\` | `<OBS root>\obs-plugins\64bit\` |
 | Portable | `<OBS root>\plugins\obs-streamelements-core\` | `<OBS root>\obs-plugins\64bit\` |
 
-Both standard layouts share `data\` inside the plug-in directory.
-Portable OBS 32 uses `<OBS root>\data\obs-plugins\obs-streamelements-core\`
-instead. The standard upgrade moves the old OBS-root DLL out of discovery;
-otherwise OBS 32 can see it and the ProgramData fallback at the same time.
+Standard OBS 33 uses `data\` inside the plug-in directory. Legacy installs use
+`<OBS root>\data\obs-plugins\obs-streamelements-core\`. The standard upgrade
+retires the competing SE.Live layout after publication; otherwise OBS 32 can
+see both copies at the same time.
 OBS 33 scans the new location before the legacy locations and skips a legacy
 module with the same name once the new one has loaded. See
 [Module lifecycle](module-lifecycle.md) for the extra process guard.
@@ -113,6 +114,37 @@ requiring `windows_dual_plugin_layout` in the target manifest. New manifests
 still advertise that flag for older updaters that check it. A legacy-only
 installer cannot remove the newer managed copies, so use a dual-layout
 package for channel rollback.
+
+Windows setup records its lock check, directory checks, payload staging and
+publication, and any rollback in the Details pane and a local
+`%ProgramData%\SE.Live-Setup-{GUID}\install.log`. A failure names the first
+failed operation and includes the Windows error when the operation exposes
+one. Directory policy rejections are separate from locks. The installer
+creates a new protected log folder for each run and does not upload the log.
+`makensis /DSE_DIAGNOSTIC_BUILD main.nsi` labels a build for support testing;
+it does not change the payload or install rules.
+
+For standard installation the helper also writes an untruncated `payload.log`
+beside `install.log`. It records UTC timestamps, layout and paths, publication
+and cleanup operations, Windows error codes and descriptions, and the SID and
+rights behind a rejected permission entry. A failed sidecar write cannot
+change the installation outcome. These local logs are not sent as analytics.
+
+The `SELiveInstallerPayload` helper handles standard installs and removal.
+Build it from `CI/installer-payload` and put the executable in both NSIS
+`resources` folders before compiling either script. OBS 32.2.x uses the
+selected OBS tree's legacy location; OBS 33 uses the flat ProgramData layout.
+The helper pins directory handles, opens children without following reparses,
+and creates private staging entries without reusing somebody else's. It checks
+SE.Live's existing payload and the ability to delete its entry via its parent;
+it does not require the shared OBS directories to have an administrator owner
+or prohibit creating siblings. It publishes and rolls back by handle, without
+handing the checked names back to NSIS for publication. Portable mode is
+unchanged. Both normal Windows packaging workflows build and test the helper
+through `.github/actions/installer-payload`, sign it on signed master builds,
+and verify its publisher and timestamp before embedding it. PR CI runs the
+elevated scratch-directory tests without signing. The test-only fixture
+executable is never packaged.
 
 ## Switches
 

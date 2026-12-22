@@ -62,16 +62,46 @@ Function CheckSELiveSharedDirectory
     Push $1
     Push $2
     Push $3
-    System::Call 'kernel32::GetFileAttributesW(w r0) i .r1'
+    !ifdef SE_INSTALLER_DIAGNOSTICS
+        System::Call 'kernel32::GetFileAttributesW(w r0) i .r1 ?e'
+        Pop $g_payloadError
+        ${If} $1 == -1
+            StrCpy $g_payloadReason "GetFileAttributesW failed"
+            Goto invalid
+        ${EndIf}
+        StrCpy $g_payloadError ""
+        IntOp $2 $1 & 0x400
+        ${If} $2 != 0
+            StrCpy $g_payloadReason "Directory is a reparse point (such as a junction or symlink)"
+        ${Else}
+            StrCpy $g_payloadReason "Path exists but is not a directory"
+        ${EndIf}
+    !else
+        System::Call 'kernel32::GetFileAttributesW(w r0) i .r1'
+    !endif
     IntOp $2 $1 & 0x410
     IntCmp $2 16 attributes_ok invalid invalid
 
 attributes_ok:
     System::Call 'advapi32::GetNamedSecurityInfoW(w r0, i 1, i 1, *p .r1, p 0, p 0, p 0, *p .r2) i .r3'
+    !ifdef SE_INSTALLER_DIAGNOSTICS
+        StrCpy $g_payloadReason "GetNamedSecurityInfoW could not read the directory owner"
+        StrCpy $g_payloadError $3
+    !endif
     StrCmp $3 0 0 invalid
-    System::Call 'advapi32::ConvertSidToStringSidW(p r1, *p .r3) i .r1'
+    !ifdef SE_INSTALLER_DIAGNOSTICS
+        System::Call 'advapi32::ConvertSidToStringSidW(p r1, *p .r3) i .r1 ?e'
+        Pop $g_payloadError
+        StrCpy $g_payloadReason "ConvertSidToStringSidW could not decode the directory owner"
+    !else
+        System::Call 'advapi32::ConvertSidToStringSidW(p r1, *p .r3) i .r1'
+    !endif
     System::Call 'kernel32::LocalFree(p r2) p'
     StrCmp $1 0 invalid
+    !ifdef SE_INSTALLER_DIAGNOSTICS
+        StrCpy $g_payloadError ""
+        StrCpy $g_payloadReason "Directory owner is neither SYSTEM nor Administrators"
+    !endif
     System::Call 'kernel32::lstrcpynW(w .r1, p r3, i 96) p'
     System::Call 'kernel32::LocalFree(p r3) p'
     StrCmp $1 "S-1-5-18" valid
