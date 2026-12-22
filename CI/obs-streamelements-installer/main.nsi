@@ -14,18 +14,14 @@ RequestExecutionLevel admin
 !include "..\selive-windows-layout.nsh"
 
 # Installer file name
-!ifdef SE_SAFE_LAYOUT_TEST
-OutFile "SE.Live-Setup-${SETUP_VERSION}-path-test.exe"
-!else ifdef SE_DIAGNOSTIC_BUILD
+!ifdef SE_DIAGNOSTIC_BUILD
 OutFile "SE.Live-Setup-${SETUP_VERSION}-diagnostic.exe"
 !else
 OutFile "obs-streamelements-setup.exe"
 !endif
 
 # Product display name
-!ifdef SE_SAFE_LAYOUT_TEST
-Name "${PRODUCT_NAME} v${PRODUCT_VERSION} Windows Layout Test"
-!else ifdef SE_DIAGNOSTIC_BUILD
+!ifdef SE_DIAGNOSTIC_BUILD
 Name "${PRODUCT_NAME} v${PRODUCT_VERSION} Diagnostic"
 !else
 Name "${PRODUCT_NAME} v${PRODUCT_VERSION}"
@@ -738,7 +734,6 @@ failed:
     Call AbortByLocalError
 FunctionEnd
 
-!ifdef SE_SAFE_LAYOUT_TEST
 Function InstallStandardSELivePayload
     ; Unpack only into the installer's private plug-in directory. The native
     ; helper owns both verification and publication of the final payload.
@@ -773,8 +768,6 @@ failed:
     Push "Could not install SE.Live plug-in files. Close all OBS Studio instances and try again."
     Call AbortByLocalError
 FunctionEnd
-!endif
-
 Section "${PRODUCT_SHORT_NAME} Add-On" section_install_streamelements
     # DetailPrint to appear both in details view and status bar
     SetDetailsPrint both
@@ -827,15 +820,11 @@ Section "${PRODUCT_SHORT_NAME} Add-On" section_install_streamelements
     # We need this for "Launch when I click finish" to work properly
     System::Call 'Kernel32::SetEnvironmentVariable(t, t)i ("QT_SCALE_FACTOR_ROUNDING_POLICY", "RoundPreferFloor").r0'
 
-    !ifdef SE_SAFE_LAYOUT_TEST
-        ${If} $g_portable == "0"
-            Call InstallStandardSELivePayload
-        ${Else}
-            Call InstallSELivePayload
-        ${EndIf}
-    !else
+    ${If} $g_portable == "0"
+        Call InstallStandardSELivePayload
+    ${Else}
         Call InstallSELivePayload
-    !endif
+    ${EndIf}
 
     #########################################################################
     # 64 bit

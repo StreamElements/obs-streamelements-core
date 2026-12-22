@@ -1,0 +1,67 @@
+name: Build Windows installer payload helper
+description: Build, test, optionally sign, and stage the native payload helper before NSIS packaging.
+inputs:
+  destination:
+    description: NSIS resources directory
+    required: true
+  sign:
+    description: Whether this is a signed master build
+    default: 'false'
+  azure-tenant-id:
+    required: false
+    description: Signing tenant
+  azure-client-id:
+    required: false
+    description: Signing client
+  azure-client-secret:
+    required: false
+    description: Signing credential
+runs:
+  using: composite
+  steps:
+    - name: Build and test the helper
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $build = Join-Path $env:RUNNER_TEMP 'installer-payload-build'
+        cmake -S CI/installer-payload -B $build -G 'Visual Studio 17 2022' -A x64 -DSE_BUILD_INSTALLER_PAYLOAD_FIXTURE=ON
+        if ($LASTEXITCODE) { throw 'Helper configure failed' }
+        cmake --build $build --config Release --parallel
+        if ($LASTEXITCODE) { throw 'Helper build failed' }
+        ./CI/installer-payload/Test-Payload.ps1 -Fixture "$build/Release/SELiveInstallerPayloadFixture.exe"
+        $stage = Join-Path $env:RUNNER_TEMP 'installer-payload-to-sign'
+        New-Item -ItemType Directory -Force $stage | Out-Null
+        Copy-Item "$build/Release/SELiveInstallerPayload.exe" $stage -Force
+    - name: Sign the production helper
+      if: inputs.sign == 'true'
+      uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+      with:
+        azure-tenant-id: ${{ inputs.azure-tenant-id }}
+        azure-client-id: ${{ inputs.azure-client-id }}
+        azure-client-secret: ${{ inputs.azure-client-secret }}
+        endpoint: https://eus.codesigning.azure.net/
+        signing-account-name: SE-Live
+        certificate-profile-name: StreamElements
+        files-folder: '${{ runner.temp }}\installer-payload-to-sign'
+        files-folder-filter: exe
+        file-digest: SHA256
+        timestamp-rfc3161: http://timestamp.acs.microsoft.com
+        timestamp-digest: SHA256
+    - name: Verify and stage the helper
+      shell: pwsh
+      env:
+        DESTINATION: ${{ inputs.destination }}
+        SIGNED: ${{ inputs.sign }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $file = Join-Path $env:RUNNER_TEMP 'installer-payload-to-sign/SELiveInstallerPayload.exe'
+        if ($env:SIGNED -eq 'true') {
+          $sig = Get-AuthenticodeSignature -LiteralPath $file
+          if ($sig.Status -ne 'Valid' -or
+              $sig.SignerCertificate.Subject -notlike '*STREAMELEMENTS PTE. LTD.*' -or
+              !$sig.TimeStamperCertificate) {
+            throw 'The payload helper lacks a valid timestamped StreamElements signature'
+          }
+        }
+        New-Item -ItemType Directory -Force $env:DESTINATION | Out-Null
+        Copy-Item -LiteralPath $file -Destination $env:DESTINATION -Force

@@ -163,7 +163,6 @@ Section "section_main" section_main
 
     Call LockedListShow
 
-    !ifdef SE_SAFE_LAYOUT_TEST
         ${If} $g_portable == "0"
             SetOutPath "$PLUGINSDIR\se-payload"
             File "resources\SELiveInstallerPayload.exe"
@@ -181,7 +180,6 @@ Section "section_main" section_main
             !insertmacro SEDeleteWerValue "$INSTDIR\obs-plugins\64bit"
             Goto removed_layout
         ${EndIf}
-    !endif
 
     IfFileExists "$g_pluginDir" 0 remove_legacy
     ${If} $g_portable == "0"
@@ -212,9 +210,7 @@ remove_legacy:
     Delete "$INSTDIR\obs-plugins\64bit\${SE_MODULE}.dll.selive-old"
     RMDir /r "$INSTDIR\data\obs-plugins\${SE_MODULE}"
 
-    !ifdef SE_SAFE_LAYOUT_TEST
 removed_layout:
-    !endif
     # Both backends' runtimes are removed regardless of which one this build
     # ships. An upgrade that switches backends would otherwise leave the
     # previous install's files on disk forever -- a stale BugSplat64.dll next
