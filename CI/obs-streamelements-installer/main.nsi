@@ -752,13 +752,18 @@ Function InstallStandardSELivePayload
         StrCpy $R0 "legacy"
     ${EndIf}
     !insertmacro SEPayloadStep "publish_standard_$R0" "$INSTDIR"
-    nsExec::ExecToStack '"$PLUGINSDIR\se-payload\SELiveInstallerPayload.exe" $R0 "$INSTDIR"'
+    StrCpy $R3 ""
+    ${If} $g_setupLogPath != ""
+        ${GetParent} "$g_setupLogPath" $R3
+        !insertmacro SELog "Full payload log: $R3\payload.log"
+    ${EndIf}
+    nsExec::ExecToStack '"$PLUGINSDIR\se-payload\SELiveInstallerPayload.exe" $R0 "$INSTDIR" "$R3"'
     Pop $R1
     Pop $R2
     !insertmacro SELog "$R2"
     SetOutPath "$INSTDIR"
     ${If} $R1 != "0"
-        StrCpy $g_payloadReason "Standard payload helper returned $R1; see the preceding line"
+        StrCpy $g_payloadReason "Standard payload helper returned $R1; see payload.log for the first error and rollback results"
         Call LogPayloadFailure
         Goto failed
     ${EndIf}
@@ -1200,28 +1205,29 @@ done_download:
 install_obs_32:
 
     ; Install OBS 32-bit
-    DetailPrint "Exec OBS installer (Win32)"
+    !insertmacro SELog "[install_obs_x86] Target: $INSTDIR"
     ExecWait '"$g_obsTempPath32" /S /D=$INSTDIR' $0
     IfErrors install_error
     Delete "$g_obsTempPath32.exe"
 
-    DetailPrint "Exit code $0"
+    !insertmacro SELog "[install_obs_x86] Exit code: $0"
 
 skip_install_obs_32:
 
     ${If} ${RunningX64}
         ; Install OBS 64-bit
-        DetailPrint "Exec OBS installer (Win64)"
+        !insertmacro SELog "[install_obs_x64] Target: $INSTDIR"
         ExecWait '"$g_obsTempPath64" /S /D=$INSTDIR' $0
         IfErrors install_error
         Delete "$g_obsTempPath64.exe"
 
-        DetailPrint "Exit code $0"
+        !insertmacro SELog "[install_obs_x64] Exit code: $0"
     ${EndIf}
 
     goto done
 
 install_error:
+    !insertmacro SELog "[install_obs] NSIS could not launch the OBS installer"
     MessageBox MB_ICONSTOP "Failed installing OBS Studio"
     Delete "$0.exe"
     Push "Failed installing OBS Studio"
@@ -1241,6 +1247,7 @@ Function DownloadRequiredFile
     Inetc::get /WEAKSECURITY /QUESTION "${MSG_DOWNLOAD_CANCEL_CONFIRM}" /CAPTION "Downloading $g_downloadText..." /RESUME "${MSG_DOWNLOAD_ERROR_RETRY}" "$g_downloadUrl" "$g_downloadTargetPath" /END
 
     Pop $1 ; return value = exit code, "OK" means OK
+    !insertmacro SELog "[download] $g_downloadText; result: $1"
     StrCmp "$1" "OK" download_ok
     StrCmp "$1" "Cancelled" download_cancel
     goto download_error
@@ -1620,7 +1627,7 @@ Function AbortByUserRequest
     Pop $g_instAbortReason
     StrCpy $g_instAbortSource "user"
 
-    DetailPrint "$g_instAbortReason"
+    !insertmacro SELog "[cancelled] $g_instAbortReason"
 
     Push 'se_live_installer_abort'
     Push ''
@@ -1636,7 +1643,7 @@ Function AbortByNetworkError
     Pop $g_instAbortReason
     StrCpy $g_instAbortSource "network"
 
-    DetailPrint "$g_instAbortReason"
+    !insertmacro SELog "[network_failure] $g_instAbortReason"
 
     Push 'se_live_installer_abort'
     Push ''

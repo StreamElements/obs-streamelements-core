@@ -14,6 +14,31 @@
 #include <vector>
 
 namespace {
+HANDLE logFile = nullptr;
+
+void log_line(const std::wstring &text)
+{
+	SYSTEMTIME now{};
+	GetSystemTime(&now);
+	wchar_t stamp[48]{};
+	swprintf_s(stamp, L"%04u-%02u-%02uT%02u:%02u:%02u.%03uZ ", now.wYear,
+		   now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond,
+		   now.wMilliseconds);
+	const std::wstring line = stamp + text + L"\r\n";
+	std::wcout << line;
+	if (logFile) {
+		DWORD written = 0;
+		const auto bytes =
+			static_cast<DWORD>(line.size() * sizeof(wchar_t));
+		if (!WriteFile(logFile, line.data(), bytes, &written,
+			       nullptr) ||
+		    written != bytes) {
+			std::wcout
+				<< L"WARNING: Writing payload.log failed; use setup Details.\n";
+			logFile = nullptr;
+		}
+	}
+}
 constexpr wchar_t module[] = L"obs-streamelements-core";
 constexpr wchar_t library[] = L"obs-streamelements-core.dll";
 constexpr DWORD sharePinned = FILE_SHARE_READ | FILE_SHARE_WRITE;
@@ -44,8 +69,8 @@ void report(const Failure &error)
 	std::wstring text(message);
 	while (!text.empty() && (text.back() == L'\r' || text.back() == L'\n'))
 		text.pop_back();
-	std::wcout << error.operation << L": Win32 " << error.code << L" "
-		   << text << L'\n';
+	log_line(L"ERROR " + error.operation + L": Win32 " +
+		 std::to_wstring(error.code) + L" " + text);
 }
 
 class Handle {
@@ -83,6 +108,28 @@ struct LocalDeleter {
 	void operator()(void *value) const { LocalFree(value); }
 };
 using LocalPtr = std::unique_ptr<void, LocalDeleter>;
+
+std::wstring display_path(HANDLE handle)
+{
+	const DWORD savedError = GetLastError();
+	std::wstring path(32768, L'\0');
+	const DWORD count = GetFinalPathNameByHandleW(
+		handle, path.data(), static_cast<DWORD>(path.size()), 0);
+	SetLastError(savedError);
+	if (!count || count >= path.size())
+		return L"<path unavailable>";
+	path.resize(count);
+	return path;
+}
+
+std::wstring sid_text(PSID sid)
+{
+	LPWSTR str = nullptr;
+	if (!sid || !ConvertSidToStringSidW(sid, &str))
+		return L"<owner unavailable>";
+	LocalPtr memory(str);
+	return str;
+}
 
 template<class T> T proc(const char *name)
 {
@@ -176,10 +223,10 @@ Handle open(HANDLE parent, const std::wstring &name, DWORD access, bool dir,
 		if (optional && (code == ERROR_FILE_NOT_FOUND ||
 				 code == ERROR_PATH_NOT_FOUND))
 			return {};
-		fail(L"Open " + name, code);
+		fail(L"Open " + display_path(parent) + L"\\" + name, code);
 	}
 	Handle handle(result);
-	attributes(handle, name);
+	attributes(handle, display_path(parent) + L"\\" + name);
 	return handle;
 }
 
@@ -259,9 +306,15 @@ void check_acl(HANDLE handle, const std::wstring &label, DWORD denied,
 		nullptr, &acl, nullptr, &sd);
 	LocalPtr memory(sd);
 	if (error != ERROR_SUCCESS)
-		fail(L"Inspect permissions of " + label, error);
-	if (!owner || !acl || (trustedOwner && !trusted_sid(owner)))
-		fail(L"Untrusted permissions on " + label, ERROR_ACCESS_DENIED);
+		fail(L"GetSecurityInfo " + display_path(handle), error);
+	const auto path = display_path(handle);
+	if (!owner || !acl)
+		fail(L"POLICY: missing owner or unrestricted DACL on " + path,
+		     ERROR_ACCESS_DENIED);
+	if (trustedOwner && !trusted_sid(owner))
+		fail(L"POLICY: payload owner " + sid_text(owner) +
+			     L" is not trusted on " + path,
+		     ERROR_ACCESS_DENIED);
 
 	for (DWORD i = 0; i < acl->AceCount; ++i) {
 		void *entry = nullptr;
@@ -279,16 +332,36 @@ void check_acl(HANDLE handle, const std::wstring &label, DWORD denied,
 		GENERIC_MAPPING map{FILE_GENERIC_READ, FILE_GENERIC_WRITE,
 				    FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
 		MapGenericMask(&rights, &map);
-		if ((rights & denied) && !trusted_sid(&ace->SidStart))
+		if ((rights & denied) && !trusted_sid(&ace->SidStart)) {
+			wchar_t mask[24]{};
+			swprintf_s(mask, L"0x%08lX", rights & denied);
 			fail(L"An ordinary account can modify or replace " +
-				     label,
+				     label + L" [" + path + L"]; POLICY: ACE " +
+				     std::to_wstring(i) + L", SID " +
+				     sid_text(&ace->SidStart) +
+				     L", disallowed rights " + mask,
 			     ERROR_ACCESS_DENIED);
+		}
 	}
 }
 
 constexpr DWORD mutableRights =
 	FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES |
 	FILE_WRITE_EA | FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER;
+
+Handle open_log(PinnedPaths &pins, const std::wstring &directory)
+{
+	const HANDLE parent = pins.absolute(directory);
+	check_acl(parent, L"setup log directory", mutableRights, true);
+	auto file = open(parent, L"payload.log", fileEdit | FILE_WRITE_DATA,
+			 false, OpenMode::fresh);
+	const wchar_t bom = 0xFEFF;
+	DWORD written = 0;
+	if (!WriteFile(file, &bom, sizeof(bom), &written, nullptr) ||
+	    written != sizeof(bom))
+		fail(L"Initialize payload.log", ERROR_WRITE_FAULT);
+	return file;
+}
 
 struct Entry {
 	std::wstring name;
@@ -346,11 +419,13 @@ void copy(HANDLE source, HANDLE dest, bool directory)
 		DWORD got = 0, put = 0;
 		if (!ReadFile(source, buffer.data(),
 			      static_cast<DWORD>(buffer.size()), &got, nullptr))
-			fail(L"Read staged payload");
+			fail(L"ReadFile staged payload " +
+			     display_path(source));
 		if (!got)
 			return;
 		if (!WriteFile(dest, buffer.data(), got, &put, nullptr))
-			fail(L"Write SE.Live payload");
+			fail(L"WriteFile SE.Live payload " +
+			     display_path(dest));
 		if (put != got)
 			fail(L"Write complete SE.Live payload",
 			     ERROR_WRITE_FAULT);
@@ -371,7 +446,7 @@ void remove(HANDLE handle, bool directory)
 	FILE_DISPOSITION_INFO info{TRUE};
 	if (!SetFileInformationByHandle(handle, FileDispositionInfo, &info,
 					sizeof(info)))
-		fail(L"Remove retired SE.Live entry");
+		fail(L"Remove retired SE.Live entry " + display_path(handle));
 }
 
 void rename(HANDLE opened, HANDLE parent, const std::wstring &name)
@@ -389,7 +464,9 @@ void rename(HANDLE opened, HANDLE parent, const std::wstring &name)
 		native().set(opened, &io, info, static_cast<ULONG>(buf.size()),
 			     static_cast<FILE_INFORMATION_CLASS>(10));
 	if (status < 0)
-		fail(L"Rename to " + name, native().win32(status));
+		fail(L"Rename " + display_path(opened) + L" -> " +
+			     display_path(parent) + L"\\" + name,
+		     native().win32(status));
 }
 
 std::wstring token()
@@ -453,10 +530,16 @@ public:
 	{
 		for (auto &edit : changes) {
 			if (edit.before) {
+				log_line(L"[backup] " +
+					 display_path(edit.before) + L" -> " +
+					 edit.backup);
 				rename(edit.before, edit.parent, edit.backup);
 				edit.backedUp = true;
 			}
 			if (edit.after) {
+				log_line(L"[publish] " +
+					 display_path(edit.parent) + L"\\" +
+					 edit.name);
 				rename(edit.after, edit.parent, edit.name);
 				edit.published = true;
 			}
@@ -499,8 +582,10 @@ private:
 	{
 		try {
 			fn();
+			log_line(L"[cleanup/rollback] " + label +
+				 L": succeeded");
 		} catch (const Failure &error) {
-			std::wcout << label << L" failed: ";
+			log_line(L"[cleanup/rollback] " + label + L": failed");
 			report(error);
 		}
 	}
@@ -547,6 +632,8 @@ bool matches_module_file(const std::wstring &name)
 int install(const std::wstring &layout, const std::wstring &obs,
 	    const std::wstring &programData)
 {
+	log_line(L"Payload layout=" + layout + L"; OBS=" + obs +
+		 L"; ProgramData=" + programData);
 	const bool modern = layout == L"modern";
 	const bool uninstall = layout == L"remove";
 	if (!modern && !uninstall && layout != L"legacy")
@@ -664,28 +751,43 @@ int install(const std::wstring &layout, const std::wstring &obs,
 
 int wmain(int argc, wchar_t **argv)
 {
+	PinnedPaths logPins;
+	Handle logHandle;
 	try {
 #ifdef SE_PAYLOAD_FIXTURE
-		if (argc != 4)
+		const int required = 4;
+#else
+		const int required = 3;
+#endif
+		if (argc != required && argc != required + 1)
 			return 2;
+		if (argc == required + 1 && *argv[required]) {
+			try {
+				logHandle = open_log(logPins, argv[required]);
+				logFile = logHandle;
+			} catch (const Failure &error) {
+				log_line(
+					L"WARNING: Could not create payload.log; continuing with setup Details.");
+				report(error);
+			}
+		}
+#ifdef SE_PAYLOAD_FIXTURE
 		const int result = install(argv[1], argv[2], argv[3]);
 #else
-		if (argc != 3)
-			return 2;
 		const int result =
 			install(argv[1], argv[2], known_program_data());
 #endif
 		if (result)
 			return result;
-		std::wcout << L"SE.Live " << argv[1]
-			   << L" payload operation completed.\n";
+		log_line(L"SE.Live " + std::wstring(argv[1]) +
+			 L" payload operation completed.");
 		return 0;
 	} catch (const Failure &error) {
 		report(error);
 		return 1;
 	} catch (const std::exception &) {
-		std::wcout
-			<< L"Could not finish the SE.Live payload operation.\n";
+		log_line(
+			L"ERROR: Could not finish the SE.Live payload operation (unexpected exception).");
 		return 1;
 	}
 }

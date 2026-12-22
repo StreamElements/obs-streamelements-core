@@ -124,6 +124,12 @@ creates a new protected log folder for each run and does not upload the log.
 `makensis /DSE_DIAGNOSTIC_BUILD main.nsi` labels a build for support testing;
 it does not change the payload or install rules.
 
+For standard installation the helper also writes an untruncated `payload.log`
+beside `install.log`. It records UTC timestamps, layout and paths, publication
+and cleanup operations, Windows error codes and descriptions, and the SID and
+rights behind a rejected permission entry. A failed sidecar write cannot
+change the installation outcome. These local logs are not sent as analytics.
+
 The `SELiveInstallerPayload` helper handles standard installs and removal.
 Build it from `CI/installer-payload` and put the executable in both NSIS
 `resources` folders before compiling either script. OBS 32.2.x uses the

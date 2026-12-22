@@ -17,8 +17,15 @@ function New-ProtectedDirectory($Path, $Owner = 'BA', $UsersExtra = '') {
 }
 
 function Invoke-Fixture([string]$Mode, [string]$Expected = '') {
-    $output = & $exe $Mode $obs $programData
+    $logDirectory = Join-Path $root ('log-' + [guid]::NewGuid().ToString('N'))
+    New-ProtectedDirectory $logDirectory
+    $output = & $exe $Mode $obs $programData $logDirectory
     $exitCode = $LASTEXITCODE
+    $log = Get-Content -Raw -Encoding Unicode (Join-Path $logDirectory 'payload.log')
+    if ($log -notmatch '\d{4}-\d{2}-\d{2}T.*Z Payload layout=' -or
+        ($Expected -and $log -notmatch $Expected)) {
+        throw 'The persistent helper log did not record the layout and failure'
+    }
     $output | Out-Host
     if ($Expected) {
         if ($exitCode -eq 0 -or ($output -join "`n") -notmatch $Expected) {
