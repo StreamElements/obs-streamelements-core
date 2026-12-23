@@ -9,3 +9,5 @@
   where to find the logs so they can be shared with support.
 - Fix: upgrading to the modern Windows layout no longer fails solely because
   the old SE.Live DLL is writable by ordinary users.
+- Fix: migrating to the modern Windows layout leaves the old SE.Live data
+  folder untouched, so its permissions no longer block the upgrade.

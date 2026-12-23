@@ -93,13 +93,21 @@ try {
     $sibling = Join-Path $oldBin 'unrelated.dll'
     Set-Content -LiteralPath $sibling 'unrelated plug-in'
     Invoke-Fixture legacy 'can modify or replace obs-streamelements-core.dll'
+    # Build 1191 failed on this directory after accepting the writable DLL.
+    New-ProtectedDirectory $oldData 'BA' '(A;;0x10116;;;AU)'
+    $oldAcl = (Get-Acl -LiteralPath $oldData).Sddl
+    Set-Content -LiteralPath (Join-Path $oldData 'asset.txt') 'legacy-only contents'
     Invoke-Fixture modern
     Has-File (Join-Path $new "$module.dll")
     if ((Get-Content -LiteralPath (Join-Path $new "$module.dll")) -ne 'module fixture' -or
         (Get-Content -LiteralPath $sibling) -ne 'unrelated plug-in') {
         throw 'Migration published the wrong DLL or modified an unrelated plug-in'
     }
-    Has-File (Join-Path $new 'data\asset.txt')
+    if ((Get-Content -LiteralPath (Join-Path $new 'data\asset.txt')) -ne 'data fixture' -or
+        (Get-Content -LiteralPath (Join-Path $oldData 'asset.txt')) -ne 'legacy-only contents' -or
+        (Get-Acl -LiteralPath $oldData).Sddl -ne $oldAcl) {
+        throw 'Migration did not preserve legacy data and install fresh packaged data'
+    }
     Missing-Path (Join-Path $oldBin "$module.dll")
     if ((Get-Acl -LiteralPath $sharedObs).Sddl -ne $sharedAclBefore) {
         throw 'Setup changed the ACL or owner of the shared OBS directory'
@@ -118,6 +126,9 @@ try {
     Missing-Path $legacy
 
     'Downgrade to supported OBS 32, then remove the managed payload'
+    # Legacy installation still validates the directory it must replace.
+    Invoke-Fixture legacy 'can modify or replace obs-streamelements-core'
+    New-ProtectedDirectory $oldData
     Invoke-Fixture legacy
     Missing-Path $new
     Has-File $legacy

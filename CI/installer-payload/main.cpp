@@ -660,8 +660,12 @@ int install(const std::wstring &layout, const std::wstring &obs,
 		pins.child(selected, L"obs-plugins", OpenMode::existing, true);
 	const HANDLE legacyBin =
 		pins.child(legacyPlugins, L"64bit", OpenMode::existing, true);
-	const HANDLE legacyDataRoot =
-		pins.child(selected, L"data", OpenMode::existing, true);
+	// Modern setup installs packaged data. The old data tree contains no
+	// discoverable module, so do not open it or schedule it for cleanup.
+	const HANDLE legacyDataRoot = modern ? nullptr
+					     : pins.child(selected, L"data",
+							  OpenMode::existing,
+							  true);
 	const HANDLE legacyData = pins.child(legacyDataRoot, L"obs-plugins",
 					     OpenMode::existing, true);
 	const HANDLE sharedRoot = pins.absolute(programData);
@@ -683,9 +687,10 @@ int install(const std::wstring &layout, const std::wstring &obs,
 				if (modern)
 					tx.retire_legacy_dll_for_migration(
 						legacyBin);
-				else
+				else {
 					tx.add(legacyBin, library, false);
-				tx.add(legacyData, module, true);
+					tx.add(legacyData, module, true);
+				}
 				for (const auto *name :
 				     {L"obs-streamelements-core.pdb",
 				      L"obs-streamelements-set-machine-config.exe",
