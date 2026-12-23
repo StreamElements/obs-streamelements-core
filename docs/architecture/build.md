@@ -101,7 +101,9 @@ see both copies at the same time.
 When migrating to the modern layout, setup may retire a user-writable
 legacy `obs-streamelements-core.dll`. It renames the pinned file by handle,
 without using its contents for the new installation. The parent-directory
-and redirection checks still apply.
+and redirection checks still apply. Modern setup leaves the old data tree
+untouched and installs fresh packaged data in ProgramData. The old data
+directory alone is not a discoverable plug-in.
 OBS 33 scans the new location before the legacy locations and skips a legacy
 module with the same name once the new one has loaded. See
 [Module lifecycle](module-lifecycle.md) for the extra process guard.
