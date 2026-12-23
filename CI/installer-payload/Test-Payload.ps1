@@ -85,8 +85,20 @@ try {
     New-ProtectedDirectory $other
     Set-Content -LiteralPath (Join-Path $other 'sentinel.txt') 'leave this alone'
     $sharedAclBefore = (Get-Acl -LiteralPath $sharedObs).Sddl
+    'Only modern migration may retire a writable legacy DLL'
+    $legacy = Join-Path $oldBin "$module.dll"
+    & icacls.exe $legacy /grant '*S-1-5-32-545:(M)' | Out-Null
+    if ($LASTEXITCODE) { throw 'Could not set the writable legacy DLL fixture ACL' }
+    Set-Content -LiteralPath $legacy 'obsolete writable DLL'
+    $sibling = Join-Path $oldBin 'unrelated.dll'
+    Set-Content -LiteralPath $sibling 'unrelated plug-in'
+    Invoke-Fixture legacy 'can modify or replace obs-streamelements-core.dll'
     Invoke-Fixture modern
     Has-File (Join-Path $new "$module.dll")
+    if ((Get-Content -LiteralPath (Join-Path $new "$module.dll")) -ne 'module fixture' -or
+        (Get-Content -LiteralPath $sibling) -ne 'unrelated plug-in') {
+        throw 'Migration published the wrong DLL or modified an unrelated plug-in'
+    }
     Has-File (Join-Path $new 'data\asset.txt')
     Missing-Path (Join-Path $oldBin "$module.dll")
     if ((Get-Acl -LiteralPath $sharedObs).Sddl -ne $sharedAclBefore) {

@@ -496,6 +496,20 @@ public:
 	void add(HANDLE parent, const std::wstring &name, bool directory,
 		 HANDLE source = nullptr)
 	{
+		prepare(parent, name, directory, source, true);
+	}
+
+	void retire_legacy_dll_for_migration(HANDLE legacyBin)
+	{
+		// Only unlink this pinned non-directory entry. Its contents and
+		// permissions are never copied to the modern installation.
+		prepare(legacyBin, library, false, nullptr, false);
+	}
+
+private:
+	void prepare(HANDLE parent, const std::wstring &name, bool directory,
+		     HANDLE source, bool requireTrustedEntry)
+	{
 		if (!parent)
 			return;
 		Change change{parent,
@@ -508,7 +522,7 @@ public:
 		change.before = open(parent, name,
 				     directory ? dirEdit : fileEdit, directory,
 				     OpenMode::existing, true);
-		if (change.before)
+		if (change.before && requireTrustedEntry)
 			check_acl(change.before, name, mutableRights, true);
 		if (!change.before && !source)
 			return;
@@ -526,6 +540,7 @@ public:
 		}
 	}
 
+public:
 	void commit()
 	{
 		for (auto &edit : changes) {
@@ -665,7 +680,11 @@ int install(const std::wstring &layout, const std::wstring &obs,
 						    fileRead, false,
 						    OpenMode::existing, true);
 			if (!keepCurrent) {
-				tx.add(legacyBin, library, false);
+				if (modern)
+					tx.retire_legacy_dll_for_migration(
+						legacyBin);
+				else
+					tx.add(legacyBin, library, false);
 				tx.add(legacyData, module, true);
 				for (const auto *name :
 				     {L"obs-streamelements-core.pdb",

@@ -7,3 +7,5 @@
 - New: Windows setup saves detailed local logs with the failed operation,
   affected path, Windows error, and rollback results. The installer shows
   where to find the logs so they can be shared with support.
+- Fix: upgrading to the modern Windows layout no longer fails solely because
+  the old SE.Live DLL is writable by ordinary users.

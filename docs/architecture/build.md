@@ -97,6 +97,11 @@ Standard OBS 33 uses `data\` inside the plug-in directory. Legacy installs use
 `<OBS root>\data\obs-plugins\obs-streamelements-core\`. The standard upgrade
 retires the competing SE.Live layout after publication; otherwise OBS 32 can
 see both copies at the same time.
+
+When migrating to the modern layout, setup may retire a user-writable
+legacy `obs-streamelements-core.dll`. It renames the pinned file by handle,
+without using its contents for the new installation. The parent-directory
+and redirection checks still apply.
 OBS 33 scans the new location before the legacy locations and skips a legacy
 module with the same name once the new one has loaded. See
 [Module lifecycle](module-lifecycle.md) for the extra process guard.
