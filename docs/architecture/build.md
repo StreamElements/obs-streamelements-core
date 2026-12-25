@@ -103,7 +103,10 @@ legacy `obs-streamelements-core.dll`. It renames the pinned file by handle,
 without using its contents for the new installation. The parent-directory
 and redirection checks still apply. Modern setup leaves the old data tree
 untouched and installs fresh packaged data in ProgramData. The old data
-directory alone is not a discoverable plug-in.
+directory alone is not a discoverable plug-in. Migration retires only the
+known SE.Live module DLL names, including historical Qt DLL aliases. It
+does not open legacy symbols, helper programs, crash-handler DLLs, `.dymod`
+files, or backups. Those files cannot initialize a second SE.Live module.
 OBS 33 scans the new location before the legacy locations and skips a legacy
 module with the same name once the new one has loaded. See
 [Module lifecycle](module-lifecycle.md) for the extra process guard.

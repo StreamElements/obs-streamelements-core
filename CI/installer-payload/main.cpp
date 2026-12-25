@@ -41,6 +41,10 @@ void log_line(const std::wstring &text)
 }
 constexpr wchar_t module[] = L"obs-streamelements-core";
 constexpr wchar_t library[] = L"obs-streamelements-core.dll";
+constexpr const wchar_t *legacyModuleAliases[] = {
+	L"obs-streamelements.dll", L"obs-streamelements_qt5.dll",
+	L"obs-streamelements-core_qt5.dll", L"obs-streamelements_qt6.dll",
+	L"obs-streamelements-core_qt6.dll"};
 constexpr DWORD sharePinned = FILE_SHARE_READ | FILE_SHARE_WRITE;
 constexpr DWORD dirRead = FILE_LIST_DIRECTORY | FILE_TRAVERSE |
 			  FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE;
@@ -499,11 +503,12 @@ public:
 		prepare(parent, name, directory, source, true);
 	}
 
-	void retire_legacy_dll_for_migration(HANDLE legacyBin)
+	void retire_competing_modules(HANDLE legacyBin)
 	{
-		// Only unlink this pinned non-directory entry. Its contents and
-		// permissions are never copied to the modern installation.
+		// Only retire known module entry points, never their support files.
 		prepare(legacyBin, library, false, nullptr, false);
+		for (const auto *name : legacyModuleAliases)
+			prepare(legacyBin, name, false, nullptr, false);
 	}
 
 private:
@@ -684,13 +689,8 @@ int install(const std::wstring &layout, const std::wstring &obs,
 						    fileRead, false,
 						    OpenMode::existing, true);
 			if (!keepCurrent) {
-				if (modern)
-					tx.retire_legacy_dll_for_migration(
-						legacyBin);
-				else {
-					tx.add(legacyBin, library, false);
-					tx.add(legacyData, module, true);
-				}
+				tx.add(legacyBin, library, false);
+				tx.add(legacyData, module, true);
 				for (const auto *name :
 				     {L"obs-streamelements-core.pdb",
 				      L"obs-streamelements-set-machine-config.exe",
@@ -705,16 +705,13 @@ int install(const std::wstring &layout, const std::wstring &obs,
 					      L"sentry-wer.dll"})
 						tx.add(legacyBin, name, false);
 			}
+			for (const auto *name : legacyModuleAliases)
+				tx.add(legacyBin, name, false);
 			for (const auto *name :
-			     {L"obs-streamelements.dll",
-			      L"obs-streamelements.qt5.dymod",
+			     {L"obs-streamelements.qt5.dymod",
 			      L"obs-streamelements-core.qt5.dymod",
 			      L"obs-streamelements.qt6.dymod",
 			      L"obs-streamelements-core.qt6.dymod",
-			      L"obs-streamelements_qt5.dll",
-			      L"obs-streamelements-core_qt5.dll",
-			      L"obs-streamelements_qt6.dll",
-			      L"obs-streamelements-core_qt6.dll",
 			      L"obs-streamelements-core.dll.selive-old"})
 				tx.add(legacyBin, name, false);
 		};
@@ -723,7 +720,7 @@ int install(const std::wstring &layout, const std::wstring &obs,
 				pins.absolute(executable_directory()),
 				L"payload");
 			tx.add(modernRoot, module, true, input);
-			retire_legacy(false);
+			tx.retire_competing_modules(legacyBin);
 		} else if (uninstall) {
 			tx.add(modernRoot, module, true);
 			retire_legacy(false);

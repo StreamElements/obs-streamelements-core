@@ -11,3 +11,5 @@
   the old SE.Live DLL is writable by ordinary users.
 - Fix: migrating to the modern Windows layout leaves the old SE.Live data
   folder untouched, so its permissions no longer block the upgrade.
+- Fix: writable or locked legacy debug symbols and helper files no longer
+  block migration to the modern Windows layout.
