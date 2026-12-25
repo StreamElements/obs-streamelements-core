@@ -97,7 +97,27 @@ try {
     New-ProtectedDirectory $oldData 'BA' '(A;;0x10116;;;AU)'
     $oldAcl = (Get-Acl -LiteralPath $oldData).Sddl
     Set-Content -LiteralPath (Join-Path $oldData 'asset.txt') 'legacy-only contents'
-    Invoke-Fixture modern
+    $aliases = @('obs-streamelements.dll', 'obs-streamelements_qt5.dll',
+        "$($module)_qt5.dll", 'obs-streamelements_qt6.dll', "$($module)_qt6.dll")
+    $support = @("$module.pdb", 'obs-streamelements-set-machine-config.exe',
+        'obs-streamelements-set-machine-config.pdb', "$module-streamelements-restore-script-host.exe",
+        "$module-streamelements-restore-script-host.pdb", 'sentry-crash.exe', 'se-crash-wer.dll',
+        'sentry-wer.dll', "$module.qt6.dymod", "$module.dll.selive-old")
+    foreach ($name in ($aliases + $support)) {
+        $path = Join-Path $oldBin $name
+        Set-Content -LiteralPath $path "old $name"
+        & icacls.exe $path /grant '*S-1-5-11:(M)' | Out-Null
+        if ($LASTEXITCODE) { throw "Could not set writable fixture ACL on $name" }
+    }
+    # Even an exclusively locked PDB must not prevent migration.
+    $hold = [IO.File]::Open((Join-Path $oldBin "$module.pdb"), 'Open', 'Read', 'None')
+    try { Invoke-Fixture modern } finally { $hold.Dispose() }
+    foreach ($name in $aliases) { Missing-Path (Join-Path $oldBin $name) }
+    foreach ($name in $support) {
+        if ((Get-Content -LiteralPath (Join-Path $oldBin $name)) -ne "old $name") {
+            throw "Migration changed legacy support file $name"
+        }
+    }
     Has-File (Join-Path $new "$module.dll")
     if ((Get-Content -LiteralPath (Join-Path $new "$module.dll")) -ne 'module fixture' -or
         (Get-Content -LiteralPath $sibling) -ne 'unrelated plug-in') {
@@ -129,6 +149,8 @@ try {
     # Legacy installation still validates the directory it must replace.
     Invoke-Fixture legacy 'can modify or replace obs-streamelements-core'
     New-ProtectedDirectory $oldData
+    # Reset writable support fixtures before exercising legacy replacement.
+    foreach ($name in $support) { Remove-Item -LiteralPath (Join-Path $oldBin $name) }
     Invoke-Fixture legacy
     Missing-Path $new
     Has-File $legacy
