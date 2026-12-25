@@ -26,6 +26,7 @@ on:
   workflow_dispatch:
 
 env:
+  EXECUTION_FILE: ${{ steps.claude_summary.outputs.execution_file }}
   BASE_BUILD_NUMBER: 569
 
   BUILD_OPTIONS: >-
@@ -235,7 +236,7 @@ jobs:
           SUMMARY="${{ github.workspace }}/.release-input/summary.txt"
 
           node .github/actions/se-release/extract-summary.js \
-            "${{ steps.claude_summary.outputs.execution_file }}" "$SUMMARY" || true
+            "$EXECUTION_FILE" "$SUMMARY" || true
 
           if [ -s "$SUMMARY" ]; then
             echo "whats_new_base64=$(base64 --wrap=0 "$SUMMARY")" >> "$GITHUB_OUTPUT"
