@@ -1,0 +1,4 @@
+- Fix: standard Windows installs use the selected OBS installation folder for OBS 32.2.x and the modern ProgramData location for OBS 33 and newer. Portable installs keep their existing layouts.
+- Fix: Windows setup now works with existing shared OBS plug-in folders and no longer incorrectly asks you to close OBS when a folder permission check fails.
+- Fix: upgrading to the modern Windows layout retires old SE.Live modules without requiring permission changes to old debug files, helpers, or data folders.
+- New: if Windows setup fails, it shows where to find local logs with the failed step, affected path, Windows error when available, and rollback results.
