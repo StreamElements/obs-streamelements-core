@@ -249,10 +249,11 @@ bool SEAuxiliaryControlsBuilder::DeserializeDocksMenu(QMenu &menu)
 							{"type",
 							 "button_click"},
 							{"placement", "menu"}},
-						json11::Json::array{json11::Json::array{
-							"dock_widget_title",
-							dock->windowTitle()
-								.toStdString()}});
+						json11::Json::array{json11::Json(
+							json11::Json::array{
+								"dock_widget_title",
+								dock->windowTitle()
+									.toStdString()})});
 				}
 
 				dock->setVisible(!isVisible);
