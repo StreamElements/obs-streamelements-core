@@ -60,6 +60,12 @@ loads on a newer host without complaint — so the pin has to be the **oldest**
 OBS we support, never the newest. `26.11.10.1096` was built against 33.0.1 and
 was therefore inert on every OBS 32.x install.
 
+OBS 31.1.0 on Windows ships Qt 6.8.3. Build against that host's Qt SDK:
+a plug-in importing `qt_version_tag_6_11` cannot load on Qt 6.8.
+OBS 33.1 also checks SE.Live's module metadata before initialization.
+CMake derives `manifest.json` from `Version.generated.hpp` and packages it
+with the Windows module data and in the macOS bundle's Resources directory.
+
 Two consequences worth keeping together:
 
 - The patch byte is masked, so a 32.2.2 build still loads on 32.2.0 and
@@ -88,7 +94,7 @@ the existing `obs-plugins/64bit` and `data/obs-plugins` staging paths.
 Standard setup selects the layout by OBS version. Portable setup retains both
 layouts, keeping the module name unchanged.
 
-| Target | OBS 33+ | OBS 32.2.x |
+| Target | OBS 33+ | OBS 31.1 through 32.x |
 | --- | --- | --- |
 | Standard | `%ProgramData%\obs-studio\plugins\obs-streamelements-core\` | `<OBS root>\obs-plugins\64bit\` |
 | Portable | `<OBS root>\plugins\obs-streamelements-core\` | `<OBS root>\obs-plugins\64bit\` |
@@ -142,7 +148,7 @@ change the installation outcome. These local logs are not sent as analytics.
 
 The `SELiveInstallerPayload` helper handles standard installs and removal.
 Build it from `CI/installer-payload` and put the executable in both NSIS
-`resources` folders before compiling either script. OBS 32.2.x uses the
+`resources` folders before compiling either script. OBS 31.1 through 32.x use the
 selected OBS tree's legacy location; OBS 33 uses the flat ProgramData layout.
 The helper pins directory handles, opens children without following reparses,
 and creates private staging entries without reusing somebody else's. It checks
@@ -241,14 +247,14 @@ enforced by the hook, not by the pipeline.
 
 | workflow | what it does |
 | --- | --- |
-| `build.yml` | the only build pipeline: Windows (`windows-2025-vs2026`) and macOS OBS builds, release notes gate, versioning, and on master, tagging and publishing |
+| `build.yml` | the only build pipeline: Windows (`windows-2022`) and macOS (`macos-15`, Xcode 16.4) OBS builds, release notes gate, versioning, and on master, tagging and publishing |
 | `tests.yml` | the ctest suite on `windows-latest` and `macos-latest`; a red ctest blocks a PR |
 | `pages.yml` | this documentation site — see below |
 | `linear-issue-key.yml` | requires a Linear issue key, and surfaces `#partial` |
 | `release.yml`, `upload-obs-symbols.yml`, the installer/uninstaller builds, `claude*.yml` | release plumbing and review automation |
 
 `build.yml` pins OBS to a tag in the `CHECKOUT` env of **both** the `windows`
-and `macos` jobs — keep them equal. It currently pins `32.2.2`; that choice
+and `macos` jobs — keep them equal. It currently pins `31.1.0`; that choice
 is a floor, for the reason given above.
 
 It also passes a `BUILD_OPTIONS` list of `-DENABLE_*=OFF` flags meant to narrow
