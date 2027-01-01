@@ -266,7 +266,7 @@ jobs:
       # OBS_DOWNLOAD_VERSION in CI/obs-streamelements-installer/common.nsh: the
       # installer must not be able to put this artifact on a host that cannot
       # load it, which is the invariant CORE-600 established.
-      CHECKOUT: 32.2.2
+      CHECKOUT: 31.1.0
       GITHUB_WORKSPACE: $GITHUB_WORKSPACE
 
       # Redefined here rather than taken from the workflow-level env, because
@@ -306,7 +306,7 @@ jobs:
       # plugin and nothing else.
       #
       # add_obs_plugin is the spelling the pinned OBS provides --
-      # cmake/common/helpers_common.cmake at 32.2.2 -- so this line tracks
+      # cmake/common/helpers_common.cmake at 31.1.0 -- so this line tracks
       # CHECKOUT above. OBS 33.0.0 renamed it to add_core_module and replaced
       # the removed obs_add_core_module() runtime call with a list baked at
       # configure time by set_obs_core_modules(), which generates
@@ -458,7 +458,7 @@ jobs:
       # the pin is a compatibility floor, because libobs refuses a module built
       # against a newer libobs than its own and accepts one built against an
       # older.
-      CHECKOUT: 32.2.2
+      CHECKOUT: 31.1.0
 
       # See the matching comment in the windows job: job-level env is the only
       # scope that can read `needs`, so the release-notes gate has to be applied

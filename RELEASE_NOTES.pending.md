@@ -1,0 +1,1 @@
+- Fix: restore SE.Live loading on OBS Studio 31.1.0.

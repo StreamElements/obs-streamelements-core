@@ -29,7 +29,7 @@
 # libobs masks the patch byte when it compares a module's baked version
 # against its own, so a 32.2.2 build still loads on 32.2.0 and 32.2.1.
 # Raising CHECKOUT to a new major.minor requires raising this too (CORE-600).
-!define OBS_REQUIRE_VERSION "32.2.0"
+!define OBS_REQUIRE_VERSION "31.1.0"
 
 !define MSG_DOWNLOAD_ERROR_RETRY "Failed downloading installation package.$\r$\n$\r$\nClick Retry to resume downloading or Cancel to abort."
 !define MSG_DOWNLOAD_CANCEL_CONFIRM "Are you sure that you want to stop download and abort ${PRODUCT_SHORT_NAME} setup?"
