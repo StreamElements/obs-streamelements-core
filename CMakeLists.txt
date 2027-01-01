@@ -1298,6 +1298,20 @@ endif()
 if(BUILD_OUT_OF_TREE)
 	install_obs_plugin_with_data(obs-streamelements-core data)
 else()
+	# OBS 33.1 checks this module's semantic version before initializing it.
+	set(version_header "${CMAKE_CURRENT_SOURCE_DIR}/streamelements/Version.generated.hpp")
+	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${version_header}")
+	file(STRINGS "${version_header}" version_define REGEX "^#define STREAMELEMENTS_PLUGIN_VERSION ")
+	if(NOT version_define MATCHES "20([0-9][0-9])([0-9][0-9])([0-9][0-9])([0-9]+)")
+		message(FATAL_ERROR "Cannot generate OBS module manifest from ${version_header}")
+	endif()
+	set(selive_manifest_version "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}.${CMAKE_MATCH_3}+${CMAKE_MATCH_4}")
+	string(REGEX REPLACE "([.+])0+([1-9])" "\\1\\2" selive_manifest_version "${selive_manifest_version}")
+	configure_file(cmake/obs-plugin-manifest.json.in manifest.json @ONLY)
+	if(APPLE)
+		target_sources(obs-streamelements-core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/manifest.json")
+		set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/manifest.json" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+	endif()
 	set_target_properties_obs(obs-streamelements-core PROPERTIES FOLDER "plugins/streamelements" PREFIX "")
 
 	if(WIN32)
@@ -1356,6 +1370,9 @@ else()
 			COMMAND ${CMAKE_COMMAND} -E copy_directory
 			"${CMAKE_CURRENT_SOURCE_DIR}/data"
 			"${CMAKE_BINARY_DIR}/rundir/$<CONFIG>/data/obs-plugins/obs-streamelements-core"
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different
+			"${CMAKE_CURRENT_BINARY_DIR}/manifest.json"
+			"${CMAKE_BINARY_DIR}/rundir/$<CONFIG>/data/obs-plugins/obs-streamelements-core/manifest.json"
 			COMMAND ${CMAKE_COMMAND} -E rm -rf
 			"${CMAKE_BINARY_DIR}/rundir/$<CONFIG>/core/obs-streamelements-core"
 			VERBATIM

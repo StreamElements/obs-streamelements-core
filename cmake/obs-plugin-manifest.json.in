@@ -1,0 +1,6 @@
+{
+  "name": "obs-streamelements-core",
+  "display_name": "SE.Live",
+  "version": "@selive_manifest_version@",
+  "description": "StreamElements integration for OBS Studio"
+}
