@@ -1,1 +1,0 @@
-- Fix: include the module version so OBS Studio 33.1 recognizes and loads SE.Live.

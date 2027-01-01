@@ -1,23 +1,3 @@
-### 26.12.28.1198
-
-- New: the Windows installer now uses the modern OBS plug-in location ahead of OBS Studio 34 while keeping standard and portable OBS 32.2.x and 33.0.x installations working. Install this update to ensure support for OBS 34 and newer.
-- New: if Windows setup fails, it shows where to find local logs with the failed step, affected path, Windows error when available, and rollback results.
-- Fix: Windows upgrades target the running OBS installation, preserve portable mode, and prevent old and new copies of SE.Live from adding duplicate menus or docks.
-- Fix: Windows setup and uninstall could crash while checking for files in a plug-in folder that did not exist.
-- Fix: importing from Streamlabs Desktop could fail or crash when its settings path was long, contained non-ASCII characters, or was unavailable.
-- Fix: loading a local asset larger than 4 GiB could fail, and a partial read could return the wrong data.
-- Fix: OBS could crash when a remote icon finished loading after the control that requested it was replaced or closed.
-- Fix: opening the source catalog no longer crashes OBS when the SVG Source plug-in is missing its data files or shader.
-- Fix: OBS could crash on exit if its broadcast button was destroyed before SE.Live finished cleaning up.
-- Fix: reading SE.Live settings while OBS was closing could crash the application.
-- Fix: resetting SE.Live onboarding could crash OBS while removing a dock's video preview.
-- Fix: the SE.Live crash reporter on Windows no longer loads debug symbols inside the failing OBS process when deciding whether to report a crash.
-- Fix: reordering SE.Live docks now finishes before OBS processes the pending window updates.
-- Fix: OBS could freeze on Windows at startup when restored SE.Live browser docks fought for focus.
-- Fix: standard Windows installs use the selected OBS installation folder for OBS 32.2.x and the modern ProgramData location for OBS 33 and newer. Portable installs keep their existing layouts.
-- Fix: Windows setup now works with existing shared OBS plug-in folders and no longer incorrectly asks you to close OBS when a folder permission check fails.
-- Fix: upgrading to the modern Windows layout retires old SE.Live modules without requiring permission changes to old debug files, helpers, or data folders.
-
 ### 26.11.25.1141
 
 - New: added support for Razer WYVRN Chroma and Haptics integration
