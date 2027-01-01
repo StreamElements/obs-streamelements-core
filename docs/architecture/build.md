@@ -62,6 +62,9 @@ was therefore inert on every OBS 32.x install.
 
 OBS 31.1.0 on Windows ships Qt 6.8.3. Build against that host's Qt SDK:
 a plug-in importing `qt_version_tag_6_11` cannot load on Qt 6.8.
+OBS 33.1 also checks SE.Live's module metadata before initialization.
+CMake derives `manifest.json` from `Version.generated.hpp` and packages it
+with the Windows module data and in the macOS bundle's Resources directory.
 
 Two consequences worth keeping together:
 
