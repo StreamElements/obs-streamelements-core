@@ -98,6 +98,11 @@ Standard OBS 33 uses `data\` inside the plug-in directory. Legacy installs use
 retires the competing SE.Live layout after publication; otherwise OBS 32 can
 see both copies at the same time.
 
+OBS 33.1 checks SE.Live's version before it initializes the module. CMake
+derives `manifest.json` from `Version.generated.hpp` and packages it in the
+Windows module data directory and the macOS bundle's Resources directory.
+This is module metadata, separate from the release-channel updater manifest.
+
 When migrating to the modern layout, setup may retire a user-writable
 legacy `obs-streamelements-core.dll`. It renames the pinned file by handle,
 without using its contents for the new installation. The parent-directory
