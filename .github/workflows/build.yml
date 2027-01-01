@@ -247,7 +247,7 @@ jobs:
 
   windows:
     needs: version
-    runs-on: windows-2025-vs2026
+    runs-on: windows-2022
     if: needs.version.outputs.is_workflow_automation != 'true'
 
     env:
@@ -450,7 +450,7 @@ jobs:
 
   macos:
     needs: version
-    runs-on: macos-26
+    runs-on: macos-15
     if: needs.version.outputs.is_workflow_automation != 'true'
 
     env:
@@ -475,18 +475,9 @@ jobs:
           workload_identity_provider: ${{ vars.GCS_WORKLOAD_ID_PROVIDER }}
           service_account: ${{ vars.GCS_SERVICE_ACCOUNT }}
 
-      # OBS 32.2.x refuses to configure on anything below the macOS 26.5 SDK --
-      # cmake/macos/compilerconfig.cmake fails outright, before any of our code
-      # is reached. The macos-26 image ships several Xcodes and does not
-      # necessarily default to one new enough, so select it explicitly. This
-      # mirrors what obs-studio's own build-project.yaml does.
-      - name: Select Xcode
-        run: |
-          if [ -d /Applications/Xcode_26.5.app ]; then
-            sudo xcode-select --switch /Applications/Xcode_26.5.app/Contents/Developer
-          fi
-          xcodebuild -version
-          echo "macOS SDK: $(xcrun --sdk macosx --show-sdk-platform-version)"
+      # The OBS 31.1 Qt frameworks link AGL, which is absent in SDK 26.
+      - name: Select Xcode 16
+        run: sudo xcode-select --switch /Applications/Xcode_16.4.app/Contents/Developer
 
       - name: Clone OBS Studio
         run: |

@@ -244,7 +244,7 @@ enforced by the hook, not by the pipeline.
 
 | workflow | what it does |
 | --- | --- |
-| `build.yml` | the only build pipeline: Windows (`windows-2025-vs2026`) and macOS OBS builds, release notes gate, versioning, and on master, tagging and publishing |
+| `build.yml` | the only build pipeline: Windows (`windows-2022`) and macOS (`macos-15`, Xcode 16.4) OBS builds, release notes gate, versioning, and on master, tagging and publishing |
 | `tests.yml` | the ctest suite on `windows-latest` and `macos-latest`; a red ctest blocks a PR |
 | `pages.yml` | this documentation site — see below |
 | `linear-issue-key.yml` | requires a Linear issue key, and surfaces `#partial` |
